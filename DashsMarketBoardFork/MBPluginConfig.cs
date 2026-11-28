@@ -55,9 +55,14 @@ namespace MarketBoardPlugin
     public bool NoGilSalesTax { get; set; }
 
     /// <summary>
-    /// Gets or sets a value indicating whether the Ko-Fi button has been hidden.
+    /// Gets or sets the market data warning age in minutes.
     /// </summary>
-    public bool KofiHidden { get; set; }
+    public int FreshnessWarningMinutes { get; set; } = 5;
+
+    /// <summary>
+    /// Gets or sets the outdated market data age in minutes.
+    /// </summary>
+    public int FreshnessOutdatedMinutes { get; set; } = 30;
 
     /// <summary>
     ///  Gets or sets a value indicating the number of ms an item can be cached.

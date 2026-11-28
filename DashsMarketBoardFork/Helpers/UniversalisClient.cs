@@ -106,8 +106,33 @@ namespace MarketBoardPlugin.Helpers
               $"received {parsedRes.ItemId}/{returnedScope}.");
         }
 
+        parsedRes.WorldUploadTimes.Clear();
+
+        if (document.RootElement.TryGetProperty(
+                "worldUploadTimes", out var uploads)
+            && uploads.ValueKind == JsonValueKind.Object)
+        {
+          foreach (var upload in uploads.EnumerateObject())
+          {
+            if (upload.Value.ValueKind == JsonValueKind.Number
+                && upload.Value.TryGetInt64(out var timestamp)
+                && timestamp > 0)
+            {
+              parsedRes.WorldUploadTimes[upload.Name] = timestamp;
+            }
+          }
+        }
+
         if (parsedRes.WorldId.HasValue)
         {
+          if (parsedRes.LastUploadTime > 0)
+          {
+            parsedRes.WorldUploadTimes[
+                parsedRes.WorldId.Value.ToString(
+                    System.Globalization.CultureInfo.InvariantCulture)] =
+                parsedRes.LastUploadTime;
+          }
+
           foreach (var listing in parsedRes.Listings)
           {
             listing.WorldID ??= parsedRes.WorldId;

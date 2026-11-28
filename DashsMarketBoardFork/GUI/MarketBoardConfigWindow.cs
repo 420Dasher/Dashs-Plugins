@@ -20,7 +20,7 @@ namespace MarketBoardPlugin
     /// </summary>
     /// <param name="plugin">The <see cref="MBPlugin"/>.</param>
     public MarketBoardConfigWindow(MBPlugin plugin)
-      : base("Market Board Config")
+      : base("DashsMarketBoardFork Settings")
     {
       this.Flags = ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoResize;
       this.Size = new Vector2(0, 0);
@@ -37,7 +37,7 @@ namespace MarketBoardPlugin
 
       this.Checkbox("Gil Icon Shown", "Toggles whether the Gil icon is shown", this.Plugin.Config.PriceIconShown, (v) => this.Plugin.Config.PriceIconShown = v);
 
-      this.Checkbox("No Gil Sales Tax", "Toggles whether the Gil Sales Tax is included", this.Plugin.Config.NoGilSalesTax, (v) =>
+      this.Checkbox("No Gil Sales Tax", "Exclude sales tax from listing totals. Unit prices are always tax-exclusive.", this.Plugin.Config.NoGilSalesTax, (v) =>
       {
         this.Plugin.Config.NoGilSalesTax = v;
         this.Plugin.PluginInterface.SavePluginConfig(this.Plugin.Config);
@@ -48,7 +48,7 @@ namespace MarketBoardPlugin
 
       this.Checkbox("Watch for hovered item", "Automatically select the item hovered in any of the in-game inventory window after 1 second.", this.Plugin.Config.WatchForHovered, (v) => this.Plugin.Config.WatchForHovered = v);
 
-      this.Checkbox("Hide Ko-Fi button", "Toggles whether the Ko-Fi button should be hidden", this.Plugin.Config.KofiHidden, (v) => this.Plugin.Config.KofiHidden = v);
+
 
       this.Checkbox("Include Oceania DC", "Toggles whether the Oceania DC should be included in the Cross-DC filter", this.Plugin.Config.IncludeOceaniaDC, (v) =>
       {
@@ -56,6 +56,32 @@ namespace MarketBoardPlugin
         this.Plugin.PluginInterface.SavePluginConfig(this.Plugin.Config);
         this.Plugin.ResetMarketData();
       });
+
+      ImGui.Separator();
+      ImGui.Text("Market data freshness");
+      ImGui.TextDisabled("Age of the last world-specific market upload.");
+
+      var warning = Math.Clamp(
+          this.Plugin.Config.FreshnessWarningMinutes, 1, 1439);
+
+      var outdated = Math.Clamp(
+          this.Plugin.Config.FreshnessOutdatedMinutes, warning + 1, 1440);
+
+      var changed = ImGui.InputInt("Warning age (minutes)", ref warning);
+      warning = Math.Clamp(warning, 1, 1439);
+
+      changed |= ImGui.InputInt("Outdated age (minutes)", ref outdated);
+      outdated = Math.Clamp(outdated, warning + 1, 1440);
+
+      if (changed)
+      {
+        this.Plugin.Config.FreshnessWarningMinutes = warning;
+        this.Plugin.Config.FreshnessOutdatedMinutes = outdated;
+        this.Plugin.PluginInterface.SavePluginConfig(this.Plugin.Config);
+      }
+
+      ImGui.Separator();
+      ImGui.Text("Market data retrieval");
 
       var itemRefreshTimeout = this.Plugin.Config.ItemRefreshTimeout;
       ImGui.Text("Item buffer Timeout (ms) :");

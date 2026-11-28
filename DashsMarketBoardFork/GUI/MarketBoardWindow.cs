@@ -254,6 +254,7 @@ namespace MarketBoardPlugin.GUI
 
       var defaultButtonColor = ImGui.GetColorU32(ImGuiCol.Button);
       var defaultButtonHoveredColor = ImGui.GetColorU32(ImGuiCol.ButtonHovered);
+      var activeButtonColor = ImGui.GetColorU32(ImGuiCol.ButtonActive);
 
       var scale = ImGui.GetIO().FontGlobalScale;
 
@@ -269,8 +270,8 @@ namespace MarketBoardPlugin.GUI
       ImGui.PushStyleVar(ImGuiStyleVar.ButtonTextAlign, new Vector2(0.5f, 0.5f));
 
       ImGui.SameLine();
-      ImGui.PushStyleColor(ImGuiCol.Button, this.searchHistoryOpen ? 0xFF5CB85C : defaultButtonColor);
-      ImGui.PushStyleColor(ImGuiCol.ButtonHovered, this.searchHistoryOpen ? 0x885CB85C : defaultButtonHoveredColor);
+      ImGui.PushStyleColor(ImGuiCol.Button, this.searchHistoryOpen ? activeButtonColor : defaultButtonColor);
+      ImGui.PushStyleColor(ImGuiCol.ButtonHovered, this.searchHistoryOpen ? activeButtonColor : defaultButtonHoveredColor);
       if (ImGui.Button($"{(char)FontAwesomeIcon.History}", new Vector2(32 * ImGui.GetIO().FontGlobalScale, ImGui.GetItemRectSize().Y)))
       {
         this.searchHistoryOpen = !this.searchHistoryOpen;
@@ -280,8 +281,8 @@ namespace MarketBoardPlugin.GUI
       ImGui.PopStyleColor();
 
       ImGui.SameLine();
-      ImGui.PushStyleColor(ImGuiCol.Button, this.favoritesOpen ? 0xFF5CB85C : defaultButtonColor);
-      ImGui.PushStyleColor(ImGuiCol.ButtonHovered, this.favoritesOpen ? 0x885CB85C : defaultButtonHoveredColor);
+      ImGui.PushStyleColor(ImGuiCol.Button, this.favoritesOpen ? activeButtonColor : defaultButtonColor);
+      ImGui.PushStyleColor(ImGuiCol.ButtonHovered, this.favoritesOpen ? activeButtonColor : defaultButtonHoveredColor);
       if (ImGui.Button($"{(char)FontAwesomeIcon.Star}", new Vector2(32 * ImGui.GetIO().FontGlobalScale, ImGui.GetItemRectSize().Y)))
       {
         this.favoritesOpen = !this.favoritesOpen;
@@ -299,7 +300,7 @@ namespace MarketBoardPlugin.GUI
       ImGui.SameLine();
       ImGui.SetCursorPosY(previousYCursor);
       ImGui.PushFont(UiBuilder.IconFont);
-      ImGui.PushStyleColor(ImGuiCol.Text, this.advancedSearchMenuOpen ? 0xFF0000FF : 0xFFFFFFFF);
+      ImGui.PushStyleColor(ImGuiCol.Button, this.advancedSearchMenuOpen ? activeButtonColor : defaultButtonColor);
       if (ImGui.Button($"{(char)FontAwesomeIcon.Wrench}", new Vector2(32 * ImGui.GetIO().FontGlobalScale, 1.5f * ImGui.GetItemRectSize().Y)))
       {
         this.advancedSearchMenuOpen = !this.advancedSearchMenuOpen;
@@ -632,7 +633,9 @@ namespace MarketBoardPlugin.GUI
             this.titleFontHandle.Push();
             int usedTile = this.plugin.Config.RecentHistoryDisabled ? 1 : 2;
             var tableHeight = (ImGui.GetContentRegionAvail().Y / usedTile) - (ImGui.GetTextLineHeightWithSpacing() * 2);
-            ImGui.Text("Current listings (Includes 5%% GST)");
+            ImGui.Text(this.plugin.Config.NoGilSalesTax
+                ? "Current listings (Tax excluded)"
+                : "Current listings (Tax included in total)");
             this.titleFontHandle.Pop();
 
             ImGui.BeginChild("currentListings", new Vector2(0.0f, tableHeight));
@@ -717,7 +720,7 @@ namespace MarketBoardPlugin.GUI
                   retainerSB.Append(CultureInfo.CurrentCulture, $" {this.worldList[this.selectedWorld].Item1}");
                 }
 
-                ImGui.Text(retainerSB.ToString());
+                this.DrawListingFreshness(listing, retainerSB.ToString());
                 ImGui.NextColumn();
                 ImGui.Separator();
               }
@@ -877,15 +880,10 @@ namespace MarketBoardPlugin.GUI
 
       if (this.isUniversalisUp)
       {
-        var buttonColor = 0x002ba040u;
-
-        ImGui.PushStyleColor(ImGuiCol.Button, 0xFF000000 | buttonColor);
-        ImGui.PushStyleColor(ImGuiCol.ButtonActive, 0xDD000000 | buttonColor);
-        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, 0xAA000000 | buttonColor);
-
         if (ImGui.Button("Data provided by Universalis"))
         {
           var universalisUrl = "https://universalis.app";
+
           if (this.selectedItem != null)
           {
             universalisUrl += $"/market/{this.selectedItem.Value.RowId}";
@@ -893,45 +891,26 @@ namespace MarketBoardPlugin.GUI
 
           Utilities.OpenBrowser(universalisUrl);
         }
-
-        ImGui.PopStyleColor(3);
       }
       else
       {
-        var buttonColor = 0x005345e6u;
-
-        ImGui.PushStyleColor(ImGuiCol.Button, 0xFF000000 | buttonColor);
-        ImGui.PushStyleColor(ImGuiCol.ButtonActive, 0xDD000000 | buttonColor);
-        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, 0xAA000000 | buttonColor);
-
-        if (ImGui.Button("Universalis API seems down"))
+        if (ImGui.Button("Universalis unavailable"))
         {
           Utilities.OpenBrowser("https://status.universalis.app");
         }
-
-        ImGui.PopStyleColor(3);
       }
 
-      ImGui.SameLine(ImGui.GetContentRegionAvail().X - (120 * scale));
+      ImGui.SameLine();
 
-      if (!this.plugin.Config.KofiHidden)
+      if (ImGui.Button("Original Work"))
       {
-        var buttonText = "Support on Ko-fi";
-        var buttonColor = 0x005E5BFFu;
-        ImGui.PushStyleColor(ImGuiCol.Button, 0xFF000000 | buttonColor);
-        ImGui.PushStyleColor(ImGuiCol.ButtonActive, 0xDD000000 | buttonColor);
-        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, 0xAA000000 | buttonColor);
-
-        if (ImGui.Button(buttonText, new Vector2(120, 0)))
-        {
-          Utilities.OpenBrowser("https://ko-fi.com/fmauneko");
-        }
-
-        ImGui.PopStyleColor(3);
+        Utilities.OpenBrowser(
+            "https://github.com/fmauNeko/MarketBoardPlugin");
       }
-      else
+
+      if (ImGui.IsItemHovered())
       {
-        ImGui.Dummy(new Vector2(120, 24));
+        ImGui.SetTooltip("Original MarketBoardPlugin by fmauNeko.");
       }
 
       ImGui.EndChild();
@@ -1288,6 +1267,11 @@ namespace MarketBoardPlugin.GUI
                     .Take(historyCount)
                     .ToList();
 
+                foreach (var upload in oceania.WorldUploadTimes)
+                {
+                  result.WorldUploadTimes[upload.Key] = upload.Value;
+                }
+
                 result.RawMarketDiagnostics +=
                     "\n=== Additional Oceania request ===\n" +
                     oceania.RawMarketDiagnostics;
@@ -1383,6 +1367,77 @@ namespace MarketBoardPlugin.GUI
             }
           },
           cancellationToken);
+    }
+
+    private void DrawListingFreshness(
+        MarketDataListing listing, string label)
+    {
+      long timestamp = 0;
+      var data = this.marketData;
+
+      if (data != null && listing.WorldID.HasValue)
+      {
+        data.WorldUploadTimes.TryGetValue(
+            listing.WorldID.Value.ToString(CultureInfo.InvariantCulture),
+            out timestamp);
+      }
+
+      var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+      if (timestamp <= 0 || timestamp > now)
+      {
+        ImGui.TextUnformatted(label);
+
+        if (ImGui.IsItemHovered())
+        {
+          ImGui.SetTooltip(
+              "World market upload age: unavailable.");
+        }
+
+        return;
+      }
+
+      var age = TimeSpan.FromMilliseconds(now - timestamp);
+
+      var warning = Math.Clamp(
+          this.plugin.Config.FreshnessWarningMinutes, 1, 1439);
+
+      var outdated = Math.Clamp(
+          this.plugin.Config.FreshnessOutdatedMinutes, warning + 1, 1440);
+
+      var ageLabel = age.TotalHours >= 1
+          ? $"{(int)age.TotalHours}h {age.Minutes}m"
+          : $"{(int)age.TotalMinutes}m";
+
+      var status = "Recent upload";
+
+      if (age.TotalMinutes >= outdated)
+      {
+        status = "Outdated market data";
+        ImGui.TextColored(
+            new Vector4(0.95f, 0.35f, 0.35f, 1f),
+            $"{label} [{ageLabel}]");
+      }
+      else if (age.TotalMinutes >= warning)
+      {
+        status = "Potentially outdated market data";
+        ImGui.TextColored(
+            new Vector4(0.95f, 0.75f, 0.30f, 1f),
+            $"{label} [{ageLabel}]");
+      }
+      else
+      {
+        ImGui.TextUnformatted(label);
+      }
+
+      if (ImGui.IsItemHovered())
+      {
+        ImGui.SetTooltip(
+            $"{status}\n" +
+            $"World upload age: {age.Days}d {age.Hours}h " +
+            $"{age.Minutes}m {age.Seconds}s\n" +
+            "Listing availability is not guaranteed.");
+      }
     }
 
     private string BuildMarketDiagnostics()
