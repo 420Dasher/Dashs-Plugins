@@ -282,7 +282,9 @@ namespace MarketBoardPlugin.GUI
 
       if (ImGui.IsItemHovered())
       {
+        ImGui.PopFont();
         ImGui.SetTooltip("Search history");
+        ImGui.PushFont(UiBuilder.IconFont);
       }
 
       ImGui.PopStyleColor();
@@ -298,7 +300,9 @@ namespace MarketBoardPlugin.GUI
 
       if (ImGui.IsItemHovered())
       {
+        ImGui.PopFont();
         ImGui.SetTooltip("Favorites");
+        ImGui.PushFont(UiBuilder.IconFont);
       }
 
       ImGui.PopStyleColor();
