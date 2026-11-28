@@ -278,6 +278,7 @@ namespace MarketBoardPlugin.GUI
       if (ImGui.Button($"{(char)FontAwesomeIcon.History}", new Vector2(32 * ImGui.GetIO().FontGlobalScale, ImGui.GetItemRectSize().Y)))
       {
         this.searchHistoryOpen = !this.searchHistoryOpen;
+        this.favoritesOpen = false;
       }
 
       if (ImGui.IsItemHovered())
@@ -296,6 +297,7 @@ namespace MarketBoardPlugin.GUI
       if (ImGui.Button($"{(char)FontAwesomeIcon.Star}", new Vector2(32 * ImGui.GetIO().FontGlobalScale, ImGui.GetItemRectSize().Y)))
       {
         this.favoritesOpen = !this.favoritesOpen;
+        this.searchHistoryOpen = false;
       }
 
       if (ImGui.IsItemHovered())
