@@ -211,11 +211,11 @@
   "Name": "DashsMarketBoardFork",
   "InternalName": "DashsMarketBoardFork",
   "AssemblyVersion": "0.0.0.0",
-  "TestingAssemblyVersion": "0.1.0.5",
+  "TestingAssemblyVersion": "0.1.1.0",
   "Description": "A maintained fork of fmauNeko's Market Board plugin focused on reliable Universalis listings and accurate cross-world market information. /dmbf to open.",
   "Punchline": "Your reliable Market Board companion.",
   "Changelog": "Testing-exclusive development.",
-  "TestingChangelog": "DEV6: Final UI polish, compact market header, simplified table styling, individual freshness indicator coloring, consistent settings input widths, dynamic version display, source cleanup and improved diagnostic formatting.",
+  "TestingChangelog": "Pre-stable release candidate: Source-code audit, shopping list safeguards, invalid item ID handling, improved plugin disposal, configuration persistence, redundant code removal and compiler warning cleanup.",
   "ApplicableVersion": "any",
   "Tags": [
     "market",
@@ -237,6 +237,6 @@
   "DownloadLinkInstall": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/testing/plugins/DashsMarketBoardFork/latest.zip",
   "DownloadLinkUpdate": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/testing/plugins/DashsMarketBoardFork/latest.zip",
   "DownloadLinkTesting": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/testing/plugins/DashsMarketBoardFork/latest.zip",
-  "LastUpdate": 1795901416
+  "LastUpdate": 1795902266
 }
 ]
