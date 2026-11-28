@@ -23,7 +23,7 @@ namespace MarketBoardPlugin
     /// </summary>
     /// <param name="plugin">The <see cref="MBPlugin"/>.</param>
     public MarketBoardShoppingListWindow(MBPlugin plugin)
-      : base("Market Board Shopping List")
+      : base("DMBF Shopping List")
     {
       this.Plugin = plugin ?? throw new ArgumentNullException(nameof(plugin));
 
@@ -48,10 +48,13 @@ namespace MarketBoardPlugin
     /// <inheritdoc/>
     public override void Draw()
     {
+      ImGui.TextDisabled("SAVED MARKET LISTINGS");
+      ImGui.Separator();
+
       ImGui.Columns(4, "recentHistoryColumns");
       ImGui.Text("Name");
       ImGui.NextColumn();
-      ImGui.Text("Price");
+      ImGui.Text("Unit price");
       ImGui.NextColumn();
       ImGui.Text("World");
       ImGui.NextColumn();

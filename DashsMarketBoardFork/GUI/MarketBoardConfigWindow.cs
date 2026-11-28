@@ -22,8 +22,12 @@ namespace MarketBoardPlugin
     public MarketBoardConfigWindow(MBPlugin plugin)
       : base("DashsMarketBoardFork Settings")
     {
-      this.Flags = ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoResize;
-      this.Size = new Vector2(0, 0);
+      this.Flags = ImGuiWindowFlags.AlwaysAutoResize;
+      this.SizeConstraints = new WindowSizeConstraints
+      {
+        MinimumSize = new Vector2(380, 0),
+        MaximumSize = new Vector2(float.MaxValue, float.MaxValue),
+      };
 
       this.Plugin = plugin ?? throw new ArgumentNullException(nameof(plugin));
     }
@@ -33,22 +37,29 @@ namespace MarketBoardPlugin
     /// <inheritdoc/>
     public override void Draw()
     {
+      ImGui.TextDisabled("DISPLAY & INTERACTION");
+      ImGui.Separator();
+
       this.Checkbox("Context menu integration", "Toggles whether context menu integration is enabled", this.Plugin.Config.ContextMenuIntegration, (v) => this.Plugin.Config.ContextMenuIntegration = v);
 
-      this.Checkbox("Gil Icon Shown", "Toggles whether the Gil icon is shown", this.Plugin.Config.PriceIconShown, (v) => this.Plugin.Config.PriceIconShown = v);
+      this.Checkbox("Show gil icon", "Toggles whether the Gil icon is shown", this.Plugin.Config.PriceIconShown, (v) => this.Plugin.Config.PriceIconShown = v);
 
-      this.Checkbox("No Gil Sales Tax", "Exclude sales tax from listing totals. Unit prices are always tax-exclusive.", this.Plugin.Config.NoGilSalesTax, (v) =>
+      this.Checkbox("Exclude tax from totals", "Exclude sales tax from listing totals. Unit prices are always tax-exclusive.", this.Plugin.Config.NoGilSalesTax, (v) =>
       {
         this.Plugin.Config.NoGilSalesTax = v;
         this.Plugin.PluginInterface.SavePluginConfig(this.Plugin.Config);
         this.Plugin.ResetMarketData();
       });
 
-      this.Checkbox("Disable Recent History", "Toggles whether the recent history is disabled", this.Plugin.Config.RecentHistoryDisabled, (v) => this.Plugin.Config.RecentHistoryDisabled = v);
+      this.Checkbox("Hide recent sales", "Toggles whether the recent history is disabled", this.Plugin.Config.RecentHistoryDisabled, (v) => this.Plugin.Config.RecentHistoryDisabled = v);
 
-      this.Checkbox("Watch for hovered item", "Automatically select the item hovered in any of the in-game inventory window after 1 second.", this.Plugin.Config.WatchForHovered, (v) => this.Plugin.Config.WatchForHovered = v);
+      this.Checkbox("Automatically search hovered items", "Automatically select the item hovered in any of the in-game inventory window after 1 second.", this.Plugin.Config.WatchForHovered, (v) => this.Plugin.Config.WatchForHovered = v);
 
 
+
+      ImGui.Spacing();
+      ImGui.Separator();
+      ImGui.TextDisabled("MARKET SCOPE");
 
       this.Checkbox("Include Oceania DC", "Toggles whether the Oceania DC should be included in the Cross-DC filter", this.Plugin.Config.IncludeOceaniaDC, (v) =>
       {
@@ -58,7 +69,7 @@ namespace MarketBoardPlugin
       });
 
       ImGui.Separator();
-      ImGui.Text("Market data freshness");
+      ImGui.TextDisabled("DATA FRESHNESS");
       ImGui.TextDisabled("Age of the last world-specific market upload.");
 
       var warning = Math.Clamp(
@@ -81,11 +92,11 @@ namespace MarketBoardPlugin
       }
 
       ImGui.Separator();
-      ImGui.Text("Market data retrieval");
+      ImGui.TextDisabled("DATA RETRIEVAL");
 
       var itemRefreshTimeout = this.Plugin.Config.ItemRefreshTimeout;
-      ImGui.Text("Item buffer Timeout (ms) :");
-      ImGui.InputInt("###refreshTimeout", ref itemRefreshTimeout);
+      ImGui.SetNextItemWidth(120);
+      ImGui.InputInt("Cache duration (ms)###refreshTimeout", ref itemRefreshTimeout);
       if (this.Plugin.Config.ItemRefreshTimeout != itemRefreshTimeout)
       {
         this.Plugin.Config.ItemRefreshTimeout = itemRefreshTimeout;
@@ -93,8 +104,8 @@ namespace MarketBoardPlugin
       }
 
       var listingCount = this.Plugin.Config.ListingCount;
-      ImGui.Text("Listing count :");
-      ImGui.InputInt("###listingCount", ref listingCount);
+      ImGui.SetNextItemWidth(120);
+      ImGui.InputInt("Listing count###listingCount", ref listingCount);
       if (this.Plugin.Config.ListingCount != listingCount)
       {
         this.Plugin.Config.ListingCount = listingCount;
@@ -102,8 +113,8 @@ namespace MarketBoardPlugin
       }
 
       var historyCount = this.Plugin.Config.HistoryCount;
-      ImGui.Text("History count :");
-      ImGui.InputInt("###historyCount", ref historyCount);
+      ImGui.SetNextItemWidth(120);
+      ImGui.InputInt("Sales history count###historyCount", ref historyCount);
       if (this.Plugin.Config.HistoryCount != historyCount)
       {
         this.Plugin.Config.HistoryCount = historyCount;

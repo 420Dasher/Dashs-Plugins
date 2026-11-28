@@ -132,11 +132,11 @@ namespace MarketBoardPlugin.GUI
     {
       this.plugin = plugin ?? throw new ArgumentNullException(nameof(plugin));
       this.Flags = ImGuiWindowFlags.NoScrollbar;
-      this.Size = new Vector2(800, 600);
+      this.Size = new Vector2(950, 620);
       this.SizeCondition = ImGuiCond.FirstUseEver;
       this.SizeConstraints = new WindowSizeConstraints
       {
-        MinimumSize = new Vector2(350, 225),
+        MinimumSize = new Vector2(760, 460),
         MaximumSize = new Vector2(float.MaxValue, float.MaxValue),
       };
 
@@ -189,7 +189,7 @@ namespace MarketBoardPlugin.GUI
 
       this.titleFontHandle = this.plugin.PluginInterface.UiBuilder.FontAtlas.NewDelegateFontHandle(e =>
         e.OnPreBuild(toolkit =>
-          toolkit.AddDalamudDefaultFont(this.plugin.PluginInterface.UiBuilder.DefaultFontSpec.SizePx * 1.5f)));
+          toolkit.AddDalamudDefaultFont(this.plugin.PluginInterface.UiBuilder.DefaultFontSpec.SizePx * 1.15f)));
 
       var imPlotStylePtr = ImPlot.GetStyle();
 
@@ -261,10 +261,13 @@ namespace MarketBoardPlugin.GUI
       using var fontDispose = this.defaultFontHandle.Push();
 
       // Item List Column Setup
-      ImGui.BeginChild("itemListColumn", new Vector2(267, 0) * scale, true);
+      ImGui.BeginChild("itemListColumn", new Vector2(235 * scale, 0), true);
+
+      ImGui.TextDisabled("ITEM SEARCH");
+      ImGui.Separator();
 
       ImGui.SetNextItemWidth((-64 * ImGui.GetIO().FontGlobalScale) - (ImGui.GetStyle().ItemSpacing.X * 2));
-      ImGui.InputTextWithHint("##searchString", "Search for item", ref this.searchString, 256);
+      ImGui.InputTextWithHint("##searchString", "Search items...", ref this.searchString, 256);
 
       ImGui.PushFont(UiBuilder.IconFont);
       ImGui.PushStyleVar(ImGuiStyleVar.ButtonTextAlign, new Vector2(0.5f, 0.5f));
@@ -275,6 +278,11 @@ namespace MarketBoardPlugin.GUI
       if (ImGui.Button($"{(char)FontAwesomeIcon.History}", new Vector2(32 * ImGui.GetIO().FontGlobalScale, ImGui.GetItemRectSize().Y)))
       {
         this.searchHistoryOpen = !this.searchHistoryOpen;
+      }
+
+      if (ImGui.IsItemHovered())
+      {
+        ImGui.SetTooltip("Search history");
       }
 
       ImGui.PopStyleColor();
@@ -288,36 +296,36 @@ namespace MarketBoardPlugin.GUI
         this.favoritesOpen = !this.favoritesOpen;
       }
 
+      if (ImGui.IsItemHovered())
+      {
+        ImGui.SetTooltip("Favorites");
+      }
+
       ImGui.PopStyleColor();
       ImGui.PopStyleColor();
 
       ImGui.PopStyleVar();
       ImGui.PopFont();
 
-      var previousYCursor = ImGui.GetCursorPosY();
-      ImGui.SetCursorPosY(previousYCursor - (ImGui.GetFontSize() / 2.0f) + (13 * scale));
-      ImGui.Text("Advanced Search");
-      ImGui.SameLine();
-      ImGui.SetCursorPosY(previousYCursor);
-      ImGui.PushFont(UiBuilder.IconFont);
-      ImGui.PushStyleColor(ImGuiCol.Button, this.advancedSearchMenuOpen ? activeButtonColor : defaultButtonColor);
-      if (ImGui.Button($"{(char)FontAwesomeIcon.Wrench}", new Vector2(32 * ImGui.GetIO().FontGlobalScale, 1.5f * ImGui.GetItemRectSize().Y)))
+      if (ImGui.Button(
+          this.advancedSearchMenuOpen
+              ? "Hide filters"
+              : "Advanced filters",
+          new Vector2(-1, 0)))
       {
-        this.advancedSearchMenuOpen = !this.advancedSearchMenuOpen;
+        this.advancedSearchMenuOpen =
+            !this.advancedSearchMenuOpen;
       }
-
-      ImGui.PopStyleColor();
-      ImGui.PopFont();
 
       if (this.advancedSearchMenuOpen)
       {
         ImGui.Text("Category: ");
         ImGui.SameLine();
         ImGui.Combo("###ListBox", ref this.itemCategory, this.categoryLabels, this.categoryLabels.Length);
-        ImGui.Text("HQ Only : ");
+        ImGui.Text("HQ only");
         ImGui.SameLine();
         ImGui.Checkbox("###Checkbox", ref this.hQOnly);
-        ImGui.Text("Min Qty : ");
+        ImGui.Text("Min. quantity");
         ImGui.SameLine();
         ImGui.InputInt("###MinQuantity", ref this.minQuantityFilter);
         ImGui.Text("Class: ");
@@ -352,10 +360,10 @@ namespace MarketBoardPlugin.GUI
 
         if (this.itemCategory is 1 or 2)
         {
-          ImGui.Text("Min level : ");
+          ImGui.Text("Min. level");
           ImGui.SameLine();
           ImGui.InputInt("##lvlmin", ref this.lvlmin);
-          ImGui.Text("Max level : ");
+          ImGui.Text("Max. level");
           ImGui.SameLine();
           ImGui.InputInt("##lvlmax", ref this.lvlmax);
         }
@@ -527,17 +535,15 @@ namespace MarketBoardPlugin.GUI
         this.progressPosition = 0.0f;
       }
 
-      ImGui.Text("Settings : ");
-      ImGui.SameLine();
-      ImGui.PushFont(UiBuilder.IconFont);
-      if (ImGui.Button($"{(char)FontAwesomeIcon.Cog}"))
+      if (ImGui.Button("Settings", new Vector2(-1, 0)))
       {
         this.plugin.OpenConfigUi();
       }
 
-      ImGui.PopFont();
-
-      ImGui.ProgressBar(this.progressPosition, new Vector2(-1, 0), string.Empty);
+      ImGui.ProgressBar(
+          this.progressPosition,
+          new Vector2(-1, 3 * scale),
+          string.Empty);
 
       ImGui.EndChild();
       ImGui.SameLine();
@@ -545,34 +551,44 @@ namespace MarketBoardPlugin.GUI
 
       if (this.selectedItem?.RowId > 0)
       {
-        using var selectedItemIcon = this.plugin.TextureProvider.GetFromGameIcon(new GameIconLookup
-        {
-          IconId = this.selectedItem.Value.Icon,
-        }).GetWrapOrDefault();
+        using var selectedItemIcon =
+            this.plugin.TextureProvider.GetFromGameIcon(
+                new GameIconLookup
+                {
+                  IconId = this.selectedItem.Value.Icon,
+                }).GetWrapOrDefault();
 
         if (selectedItemIcon != null)
         {
-          if (ImGui.ImageButton(selectedItemIcon.Handle, new Vector2(40, 40)))
+          if (ImGui.ImageButton(
+              selectedItemIcon.Handle,
+              new Vector2(32 * scale, 32 * scale)))
           {
-            ImGui.LogToClipboard();
-            ImGui.LogText(this.selectedItem?.Name.ExtractText());
-            ImGui.LogFinish();
+            ImGui.SetClipboardText(
+                this.selectedItem.Value.Name.ExtractText());
           }
-        }
-        else
-        {
-          ImGui.SetCursorPos(new Vector2(40, 40));
+
+          if (ImGui.IsItemHovered())
+          {
+            ImGui.SetTooltip("Copy item name");
+          }
+
+          ImGui.SameLine();
         }
 
         this.titleFontHandle.Push();
-        ImGui.SameLine();
-        ImGui.SetCursorPosY(ImGui.GetCursorPosY() - (ImGui.GetFontSize() / 2.0f) + (20 * scale));
-        ImGui.Text(this.selectedItem?.Name.ExtractText());
-        ImGui.SameLine(ImGui.GetContentRegionAvail().X - (250 * scale));
-        ImGui.SetCursorPosY(0);
+        ImGui.TextWrapped(
+            this.selectedItem.Value.Name.ExtractText());
         this.titleFontHandle.Pop();
+
+        ImGui.Separator();
+
         ImGui.BeginGroup();
-        ImGui.SetNextItemWidth(250 * scale);
+
+        ImGui.SetNextItemWidth(
+            Math.Min(230 * scale,
+                ImGui.GetContentRegionAvail().X * 0.65f));
+
         if (ImGui.BeginCombo("##worldCombo", this.selectedWorld > -1 ? this.worldList[this.selectedWorld].Item2 : string.Empty))
         {
           foreach (var world in this.worldList)
@@ -595,68 +611,90 @@ namespace MarketBoardPlugin.GUI
           ImGui.EndCombo();
         }
 
+        ImGui.SameLine();
+
+        if (ImGui.Button("Refresh"))
+        {
+          this.ResetMarketData();
+        }
+
+        if (ImGui.IsItemHovered())
+        {
+          ImGui.SetTooltip("Request fresh Universalis data.");
+        }
+
         if (this.marketData != null)
         {
-          ImGui.SetNextItemWidth(250 * scale);
-          ImGui.Text(
-            $"Last update: {DateTimeOffset.FromUnixTimeMilliseconds(this.marketData.LastUploadTime).LocalDateTime:G}" +
-                $"\nLast Fetch : {DateTimeOffset.FromUnixTimeMilliseconds(this.marketData.FetchTimestamp).LocalDateTime:G}");
+          ImGui.TextDisabled(
+              $"Latest upload: {DateTimeOffset.FromUnixTimeMilliseconds(this.marketData.LastUploadTime).LocalDateTime:G}");
 
-          ImGui.SetCursorPosY(ImGui.GetCursorPosY() + ImGui.GetTextLineHeight() - ImGui.GetTextLineHeightWithSpacing());
+          ImGui.TextDisabled(
+              $"Last fetched: {DateTimeOffset.FromUnixTimeMilliseconds(this.marketData.FetchTimestamp).LocalDateTime:T}");
         }
         else
         {
-          ImGui.SetNextItemWidth(250 * scale);
-          ImGui.Text(
-            this.selectedWorld < 0
-                ? "Waiting for Universalis world metadata..."
-                : this.currentRefreshTask != null
-                    ? "Fetching data from Universalis..."
-                    : "No market data available.");
-          ImGui.SetCursorPosY(ImGui.GetCursorPosY() + ImGui.GetTextLineHeight() - ImGui.GetTextLineHeightWithSpacing());
+          ImGui.TextDisabled(
+              this.selectedWorld < 0
+                  ? "Waiting for world metadata..."
+                  : this.currentRefreshTask != null
+                      ? "Fetching market data..."
+                      : "No market data available.");
         }
 
         if (this.marketData != null)
         {
-          if (ImGui.Button("Copy Market Diagnostics"))
+          if (ImGui.Button("Copy diagnostics"))
           {
             ImGui.SetClipboardText(this.BuildMarketDiagnostics());
           }
         }
 
         ImGui.EndGroup();
+        ImGui.Separator();
 
         if (ImGui.BeginTabBar("tabBar"))
         {
-          if (ImGui.BeginTabItem("Market Data##marketDataTab"))
+          if (ImGui.BeginTabItem("Listings & history##marketDataTab"))
           {
-            this.titleFontHandle.Push();
-            int usedTile = this.plugin.Config.RecentHistoryDisabled ? 1 : 2;
-            var tableHeight = (ImGui.GetContentRegionAvail().Y / usedTile) - (ImGui.GetTextLineHeightWithSpacing() * 2);
-            ImGui.Text(this.plugin.Config.NoGilSalesTax
-                ? "Current listings (Tax excluded)"
-                : "Current listings (Tax included in total)");
-            this.titleFontHandle.Pop();
+            int usedTile =
+                this.plugin.Config.RecentHistoryDisabled ? 1 : 2;
+
+            var tableHeight = Math.Max(
+                50 * scale,
+                (ImGui.GetContentRegionAvail().Y
+                    - ImGui.GetFrameHeightWithSpacing() * 2)
+                    / usedTile
+                    - ImGui.GetTextLineHeightWithSpacing() * 2);
+
+            ImGui.Text("CURRENT LISTINGS");
+
+            ImGui.TextDisabled(
+                this.plugin.Config.NoGilSalesTax
+                    ? "Totals exclude tax"
+                    : "Totals include tax");
 
             ImGui.BeginChild("currentListings", new Vector2(0.0f, tableHeight));
             ImGui.Columns(5, "currentListingsColumns");
 
             if (!this.hasListingsHQColumnWidthBeenSet)
             {
-              ImGui.SetColumnWidth(0, ImGui.GetTextLineHeightWithSpacing() * 1.5f);
+              ImGui.SetColumnWidth(0, 30 * scale);
+              ImGui.SetColumnWidth(1, 85 * scale);
+              ImGui.SetColumnWidth(2, 55 * scale);
+              ImGui.SetColumnWidth(3, 100 * scale);
               this.hasListingsHQColumnWidthBeenSet = true;
             }
 
             ImGui.Separator();
             ImGui.Text("HQ");
             ImGui.NextColumn();
-            ImGui.Text("Price");
+            ImGui.Text("Unit price");
             ImGui.NextColumn();
             ImGui.Text("Qty");
             ImGui.NextColumn();
             ImGui.Text("Total");
             ImGui.NextColumn();
-            ImGui.Text("Retainer");
+            ImGui.Text("Retainer / World");
             ImGui.NextColumn();
             ImGui.Separator();
 
@@ -731,23 +769,24 @@ namespace MarketBoardPlugin.GUI
             {
               ImGui.Separator();
 
-              this.titleFontHandle.Push();
-              ImGui.Text("Recent history");
-              this.titleFontHandle.Pop();
+              ImGui.Text("RECENT SALES");
 
               ImGui.BeginChild("recentHistory", new Vector2(0.0f, tableHeight));
               ImGui.Columns(6, "recentHistoryColumns");
 
               if (!this.hasHistoryHQColumnWidthBeenSet)
               {
-                ImGui.SetColumnWidth(0, ImGui.GetTextLineHeightWithSpacing() * 1.5f);
+                ImGui.SetColumnWidth(0, 30 * scale);
+                ImGui.SetColumnWidth(1, 75 * scale);
+                ImGui.SetColumnWidth(2, 50 * scale);
+                ImGui.SetColumnWidth(3, 85 * scale);
                 this.hasHistoryHQColumnWidthBeenSet = true;
               }
 
               ImGui.Separator();
               ImGui.Text("HQ");
               ImGui.NextColumn();
-              ImGui.Text("Price");
+              ImGui.Text("Unit price");
               ImGui.NextColumn();
               ImGui.Text("Qty");
               ImGui.NextColumn();
@@ -755,7 +794,7 @@ namespace MarketBoardPlugin.GUI
               ImGui.NextColumn();
               ImGui.Text("Date");
               ImGui.NextColumn();
-              ImGui.Text("Buyer");
+              ImGui.Text("Buyer / World");
               ImGui.NextColumn();
               ImGui.Separator();
 
@@ -821,9 +860,7 @@ namespace MarketBoardPlugin.GUI
 
             if (this.marketData?.RecentHistory != null && this.marketData?.RecentHistory.Count > 0)
             {
-              this.titleFontHandle.Push();
-              ImGui.Text("Price variations (per unit)");
-              this.titleFontHandle.Pop();
+              ImGui.Text("UNIT PRICE HISTORY");
 
               if (ImPlot.BeginPlot("##pricePlot", new Vector2(-1, tableHeight)))
               {
@@ -846,9 +883,7 @@ namespace MarketBoardPlugin.GUI
 
               ImGui.Separator();
 
-              this.titleFontHandle.Push();
-              ImGui.Text("Traded volumes");
-              this.titleFontHandle.Pop();
+              ImGui.Text("SALES VOLUME");
 
               if (ImPlot.BeginPlot("##qtyPlot", new Vector2(-1, tableHeight)))
               {
@@ -880,7 +915,7 @@ namespace MarketBoardPlugin.GUI
 
       if (this.isUniversalisUp)
       {
-        if (ImGui.Button("Data provided by Universalis"))
+        if (ImGui.Button("Universalis"))
         {
           var universalisUrl = "https://universalis.app";
 
