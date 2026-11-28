@@ -55,8 +55,6 @@ namespace MarketBoardPlugin
 
       this.Checkbox("Automatically search hovered items", "Automatically select the item hovered in any of the in-game inventory window after 1 second.", this.Plugin.Config.WatchForHovered, (v) => this.Plugin.Config.WatchForHovered = v);
 
-
-
       ImGui.Spacing();
       ImGui.Separator();
       ImGui.TextDisabled("MARKET SCOPE");
@@ -78,9 +76,11 @@ namespace MarketBoardPlugin
       var outdated = Math.Clamp(
           this.Plugin.Config.FreshnessOutdatedMinutes, warning + 1, 1440);
 
+      ImGui.SetNextItemWidth(120);
       var changed = ImGui.InputInt("Warning age (minutes)", ref warning);
       warning = Math.Clamp(warning, 1, 1439);
 
+      ImGui.SetNextItemWidth(120);
       changed |= ImGui.InputInt("Outdated age (minutes)", ref outdated);
       outdated = Math.Clamp(outdated, warning + 1, 1440);
 

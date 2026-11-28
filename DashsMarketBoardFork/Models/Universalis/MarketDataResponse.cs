@@ -188,9 +188,15 @@ namespace MarketBoardPlugin.Models.Universalis
     /// </summary>
     public long FetchTimestamp { get; set; }
 
+    /// <summary>
+    /// Gets or sets the requested Universalis market scope.
+    /// </summary>
     [JsonIgnore]
     public string RequestScope { get; set; } = string.Empty;
 
+    /// <summary>
+    /// Gets or sets the diagnostic summary of the raw API response.
+    /// </summary>
     [JsonIgnore]
     public string RawMarketDiagnostics { get; set; } = string.Empty;
 

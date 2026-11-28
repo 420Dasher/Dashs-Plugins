@@ -1,6 +1,10 @@
+// <copyright file="MarketDiagnostics.cs" company="Florian Maunier">
+// Copyright (c) Florian Maunier. All rights reserved.
+// </copyright>
+
 namespace MarketBoardPlugin.Helpers
 {
-  using System;
+  using System.Globalization;
   using System.Linq;
   using System.Text;
   using System.Text.Json;
@@ -12,15 +16,15 @@ namespace MarketBoardPlugin.Helpers
       var sb = new StringBuilder();
 
       sb.AppendLine("=== Raw Universalis response ===");
-      sb.AppendLine($"Item ID: {Read(root, "itemID")}");
-      sb.AppendLine($"World: {Read(root, "worldName")}");
-      sb.AppendLine($"World ID: {Read(root, "worldID")}");
-      sb.AppendLine($"DC: {Read(root, "dcName")}");
-      sb.AppendLine($"Region: {Read(root, "regionName")}");
-      sb.AppendLine($"Last upload: {Read(root, "lastUploadTime")}");
-      sb.AppendLine($"Reported listings: {Read(root, "listingsCount")}");
-      sb.AppendLine($"Reported minimum price: {Read(root, "minPrice")}");
-      sb.AppendLine($"World upload times: {Read(root, "worldUploadTimes")}");
+      sb.AppendLine(CultureInfo.InvariantCulture, $"Item ID: {Read(root, "itemID")}");
+      sb.AppendLine(CultureInfo.InvariantCulture, $"World: {Read(root, "worldName")}");
+      sb.AppendLine(CultureInfo.InvariantCulture, $"World ID: {Read(root, "worldID")}");
+      sb.AppendLine(CultureInfo.InvariantCulture, $"DC: {Read(root, "dcName")}");
+      sb.AppendLine(CultureInfo.InvariantCulture, $"Region: {Read(root, "regionName")}");
+      sb.AppendLine(CultureInfo.InvariantCulture, $"Last upload: {Read(root, "lastUploadTime")}");
+      sb.AppendLine(CultureInfo.InvariantCulture, $"Reported listings: {Read(root, "listingsCount")}");
+      sb.AppendLine(CultureInfo.InvariantCulture, $"Reported minimum price: {Read(root, "minPrice")}");
+      sb.AppendLine(CultureInfo.InvariantCulture, $"World upload times: {Read(root, "worldUploadTimes")}");
 
       if (!root.TryGetProperty("listings", out var listings)
           || listings.ValueKind != JsonValueKind.Array)
@@ -29,7 +33,7 @@ namespace MarketBoardPlugin.Helpers
         return sb.ToString();
       }
 
-      sb.AppendLine($"Raw listing count: {listings.GetArrayLength()}");
+      sb.AppendLine(CultureInfo.InvariantCulture, $"Raw listing count: {listings.GetArrayLength()}");
 
       foreach (var group in listings.EnumerateArray()
           .GroupBy(x => ReadWorld(x, root))
@@ -38,12 +42,14 @@ namespace MarketBoardPlugin.Helpers
         var ordered = group.OrderBy(x => Price(x)).ToArray();
 
         sb.AppendLine(
+            CultureInfo.InvariantCulture,
             $"{group.Key}: {ordered.Length} listings, " +
             $"minimum {Read(ordered[0], "pricePerUnit")} gil");
 
         foreach (var listing in ordered.Take(5))
         {
           sb.AppendLine(
+              CultureInfo.InvariantCulture,
               $"  Unit={Read(listing, "pricePerUnit")}, " +
               $"Qty={Read(listing, "quantity")}, " +
               $"Total={Read(listing, "total")}, " +

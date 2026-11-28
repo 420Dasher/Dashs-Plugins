@@ -585,9 +585,8 @@ namespace MarketBoardPlugin.GUI
 
         ImGui.BeginGroup();
 
-        ImGui.SetNextItemWidth(
-            Math.Min(230 * scale,
-                ImGui.GetContentRegionAvail().X * 0.65f));
+        var scopeWidth = Math.Min(230 * scale, ImGui.GetContentRegionAvail().X * 0.65f);
+        ImGui.SetNextItemWidth(scopeWidth);
 
         if (ImGui.BeginCombo("##worldCombo", this.selectedWorld > -1 ? this.worldList[this.selectedWorld].Item2 : string.Empty))
         {
@@ -625,11 +624,33 @@ namespace MarketBoardPlugin.GUI
 
         if (this.marketData != null)
         {
-          ImGui.TextDisabled(
-              $"Latest upload: {DateTimeOffset.FromUnixTimeMilliseconds(this.marketData.LastUploadTime).LocalDateTime:G}");
+          ImGui.SameLine();
 
-          ImGui.TextDisabled(
-              $"Last fetched: {DateTimeOffset.FromUnixTimeMilliseconds(this.marketData.FetchTimestamp).LocalDateTime:T}");
+          if (ImGui.Button("Copy diagnostics"))
+          {
+            ImGui.SetClipboardText(this.BuildMarketDiagnostics());
+          }
+
+          var latestUpload =
+              $"Latest upload: {DateTimeOffset.FromUnixTimeMilliseconds(this.marketData.LastUploadTime).LocalDateTime:G}";
+
+          var lastFetch =
+              $"Fetched: {DateTimeOffset.FromUnixTimeMilliseconds(this.marketData.FetchTimestamp).LocalDateTime:T}";
+
+          var inlineStatus =
+              ImGui.CalcTextSize(latestUpload).X
+              + ImGui.CalcTextSize(lastFetch).X
+              + (ImGui.GetStyle().ItemSpacing.X * 3)
+              <= ImGui.GetContentRegionAvail().X;
+
+          ImGui.TextDisabled(latestUpload);
+
+          if (inlineStatus)
+          {
+            ImGui.SameLine(0, ImGui.GetStyle().ItemSpacing.X * 3);
+          }
+
+          ImGui.TextDisabled(lastFetch);
         }
         else
         {
@@ -639,14 +660,6 @@ namespace MarketBoardPlugin.GUI
                   : this.currentRefreshTask != null
                       ? "Fetching market data..."
                       : "No market data available.");
-        }
-
-        if (this.marketData != null)
-        {
-          if (ImGui.Button("Copy diagnostics"))
-          {
-            ImGui.SetClipboardText(this.BuildMarketDiagnostics());
-          }
         }
 
         ImGui.EndGroup();
@@ -659,12 +672,10 @@ namespace MarketBoardPlugin.GUI
             int usedTile =
                 this.plugin.Config.RecentHistoryDisabled ? 1 : 2;
 
-            var tableHeight = Math.Max(
-                50 * scale,
-                (ImGui.GetContentRegionAvail().Y
-                    - ImGui.GetFrameHeightWithSpacing() * 2)
-                    / usedTile
-                    - ImGui.GetTextLineHeightWithSpacing() * 2);
+            var reservedHeight = ImGui.GetFrameHeightWithSpacing() * 2;
+            var sectionHeight = (ImGui.GetContentRegionAvail().Y - reservedHeight) / usedTile;
+            var availableHeight = sectionHeight - (ImGui.GetTextLineHeightWithSpacing() * 2);
+            var tableHeight = Math.Max(50 * scale, availableHeight);
 
             ImGui.Text("CURRENT LISTINGS");
 
@@ -674,7 +685,7 @@ namespace MarketBoardPlugin.GUI
                     : "Totals include tax");
 
             ImGui.BeginChild("currentListings", new Vector2(0.0f, tableHeight));
-            ImGui.Columns(5, "currentListingsColumns");
+            ImGui.Columns(5, "currentListingsColumns", false);
 
             if (!this.hasListingsHQColumnWidthBeenSet)
             {
@@ -702,9 +713,9 @@ namespace MarketBoardPlugin.GUI
               .Where(l => l.Quantity >= this.minQuantityFilter).OrderBy(l => l.PricePerUnit).ToList();
             if (marketDataListings != null)
             {
-              foreach (var listing in marketDataListings)
+              for (var index = 0; index < marketDataListings.Count; index++)
               {
-                var index = marketDataListings.IndexOf(listing);
+                var listing = marketDataListings[index];
 
                 if (ImGui.Selectable(
                       $"{(listing.Hq ? SeIconChar.HighQuality.AsString() : string.Empty)}##listing{index}",
@@ -760,7 +771,6 @@ namespace MarketBoardPlugin.GUI
 
                 this.DrawListingFreshness(listing, retainerSB.ToString());
                 ImGui.NextColumn();
-                ImGui.Separator();
               }
             }
 
@@ -772,7 +782,7 @@ namespace MarketBoardPlugin.GUI
               ImGui.Text("RECENT SALES");
 
               ImGui.BeginChild("recentHistory", new Vector2(0.0f, tableHeight));
-              ImGui.Columns(6, "recentHistoryColumns");
+              ImGui.Columns(6, "recentHistoryColumns", false);
 
               if (!this.hasHistoryHQColumnWidthBeenSet)
               {
@@ -801,9 +811,9 @@ namespace MarketBoardPlugin.GUI
               var marketDataRecentHistory = this.marketData?.RecentHistory.OrderByDescending(h => h.Timestamp).ToList();
               if (marketDataRecentHistory != null)
               {
-                foreach (var history in marketDataRecentHistory)
+                for (var index = 0; index < marketDataRecentHistory.Count; index++)
                 {
-                  var index = marketDataRecentHistory.IndexOf(history);
+                  var history = marketDataRecentHistory[index];
 
                   if (ImGui.Selectable(
                         $"{(history.Hq ? SeIconChar.HighQuality.AsString() : string.Empty)}##history{index}",
@@ -841,7 +851,6 @@ namespace MarketBoardPlugin.GUI
                   ImGui.Text(
                     $"{history.BuyerName} {SeIconChar.CrossWorld.ToChar()} {(this.selectedWorld <= 1 ? history.WorldName : this.worldList[this.selectedWorld].Item1)}");
                   ImGui.NextColumn();
-                  ImGui.Separator();
                 }
               }
 
@@ -854,9 +863,9 @@ namespace MarketBoardPlugin.GUI
           ImGui.Separator();
           if (ImGui.BeginTabItem("Charts##chartsTab"))
           {
-            this.titleFontHandle.Push();
-            var tableHeight = (ImGui.GetContentRegionAvail().Y / 2) - (ImGui.GetTextLineHeightWithSpacing() * 2);
-            this.titleFontHandle.Pop();
+            var availableHeight = (ImGui.GetContentRegionAvail().Y / 2)
+                - (ImGui.GetTextLineHeightWithSpacing() * 2);
+            var tableHeight = Math.Max(50 * scale, availableHeight);
 
             if (this.marketData?.RecentHistory != null && this.marketData?.RecentHistory.Count > 0)
             {
@@ -948,16 +957,16 @@ namespace MarketBoardPlugin.GUI
         ImGui.SetTooltip("Original MarketBoardPlugin by fmauNeko.");
       }
 
-      ImGui.EndChild();
+      ImGui.SameLine();
+      ImGui.TextDisabled(
+          $"v{this.GetType().Assembly.GetName().Version}");
 
-      return;
+      ImGui.EndChild();
     }
 
     internal void ChangeSelectedItem(uint itemId, bool noHistory = false)
     {
       this.selectedItem = this.items.Single(i => i.RowId == itemId);
-
-      var iconId = this.selectedItem.Value.Icon;
 
       this.RefreshMarketData();
       if (!noHistory)
@@ -1451,21 +1460,26 @@ namespace MarketBoardPlugin.GUI
         status = "Outdated market data";
         ImGui.TextColored(
             new Vector4(0.95f, 0.35f, 0.35f, 1f),
-            $"{label} [{ageLabel}]");
+            $"[{ageLabel}]");
       }
       else if (age.TotalMinutes >= warning)
       {
         status = "Potentially outdated market data";
         ImGui.TextColored(
             new Vector4(0.95f, 0.75f, 0.30f, 1f),
-            $"{label} [{ageLabel}]");
+            $"[{ageLabel}]");
       }
       else
       {
-        ImGui.TextUnformatted(label);
+        ImGui.TextDisabled($"[{ageLabel}]");
       }
 
-      if (ImGui.IsItemHovered())
+      var ageHovered = ImGui.IsItemHovered();
+
+      ImGui.SameLine();
+      ImGui.TextUnformatted(label);
+
+      if (ageHovered || ImGui.IsItemHovered())
       {
         ImGui.SetTooltip(
             $"{status}\n" +
@@ -1487,39 +1501,40 @@ namespace MarketBoardPlugin.GUI
       var sb = new StringBuilder();
 
       sb.AppendLine("=== DMBF Market Diagnostics ===");
-      sb.AppendLine($"Generated UTC: {DateTimeOffset.UtcNow:O}");
-      sb.AppendLine($"Version: {this.GetType().Assembly.GetName().Version}");
-      sb.AppendLine($"Selected item ID: {this.selectedItem?.RowId}");
-      sb.AppendLine($"Response item ID: {data.ItemId}");
+      sb.AppendLine(CultureInfo.InvariantCulture, $"Generated UTC: {DateTimeOffset.UtcNow:O}");
+      sb.AppendLine(CultureInfo.InvariantCulture, $"Version: {this.GetType().Assembly.GetName().Version}");
+      sb.AppendLine(CultureInfo.InvariantCulture, $"Selected item ID: {this.selectedItem?.RowId}");
+      sb.AppendLine(CultureInfo.InvariantCulture, $"Response item ID: {data.ItemId}");
 
       var scope = this.selectedWorld >= 0
           && this.selectedWorld < this.worldList.Count
           ? this.worldList[this.selectedWorld].Item1
           : "Unknown";
 
-      sb.AppendLine($"Selected scope: {scope}");
-      sb.AppendLine($"Requested scope: {data.RequestScope}");
-      sb.AppendLine($"Current logical DC: {this.GetDcNameFromWorldId((int)this.currentWorldId)}");
+      sb.AppendLine(CultureInfo.InvariantCulture, $"Selected scope: {scope}");
+      sb.AppendLine(CultureInfo.InvariantCulture, $"Requested scope: {data.RequestScope}");
+      sb.AppendLine(CultureInfo.InvariantCulture, $"Current logical DC: {this.GetDcNameFromWorldId((int)this.currentWorldId)}");
 
       if (this.plugin.PlayerState.ContentId != 0)
       {
         var world = this.plugin.PlayerState.CurrentWorld.Value;
 
-        sb.AppendLine($"Current world: {world.Name.ExtractText()}");
-        sb.AppendLine($"Current world ID: {world.RowId}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Current world: {world.Name.ExtractText()}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Current world ID: {world.RowId}");
         sb.AppendLine(
+            CultureInfo.InvariantCulture,
             $"Game DC: {world.DataCenter.Value.Name.ExtractText()}");
       }
 
-      sb.AppendLine($"Fetch timestamp: {data.FetchTimestamp}");
-      sb.AppendLine($"Upload timestamp: {data.LastUploadTime}");
-      sb.AppendLine($"Cross-World: {this.plugin.Config.CrossWorld}");
-      sb.AppendLine($"Cross-DC: {this.plugin.Config.CrossDataCenter}");
-      sb.AppendLine($"Include Oceania: {this.plugin.Config.IncludeOceaniaDC}");
-      sb.AppendLine($"Configured listing count: {this.plugin.Config.ListingCount}");
-      sb.AppendLine($"HQ only: {this.hQOnly}");
-      sb.AppendLine($"Minimum quantity: {this.minQuantityFilter}");
-      sb.AppendLine($"Exclude tax: {this.plugin.Config.NoGilSalesTax}");
+      sb.AppendLine(CultureInfo.InvariantCulture, $"Fetch timestamp: {data.FetchTimestamp}");
+      sb.AppendLine(CultureInfo.InvariantCulture, $"Upload timestamp: {data.LastUploadTime}");
+      sb.AppendLine(CultureInfo.InvariantCulture, $"Cross-World: {this.plugin.Config.CrossWorld}");
+      sb.AppendLine(CultureInfo.InvariantCulture, $"Cross-DC: {this.plugin.Config.CrossDataCenter}");
+      sb.AppendLine(CultureInfo.InvariantCulture, $"Include Oceania: {this.plugin.Config.IncludeOceaniaDC}");
+      sb.AppendLine(CultureInfo.InvariantCulture, $"Configured listing count: {this.plugin.Config.ListingCount}");
+      sb.AppendLine(CultureInfo.InvariantCulture, $"HQ only: {this.hQOnly}");
+      sb.AppendLine(CultureInfo.InvariantCulture, $"Minimum quantity: {this.minQuantityFilter}");
+      sb.AppendLine(CultureInfo.InvariantCulture, $"Exclude tax: {this.plugin.Config.NoGilSalesTax}");
       sb.AppendLine();
 
       sb.AppendLine(data.RawMarketDiagnostics);
@@ -1534,9 +1549,9 @@ namespace MarketBoardPlugin.GUI
           .ToArray();
 
       sb.AppendLine("=== Parsed and displayed data ===");
-      sb.AppendLine($"Parsed listings: {parsed.Length}");
-      sb.AppendLine($"Visible listings: {visible.Length}");
-      sb.AppendLine($"Filtered out: {parsed.Length - visible.Length}");
+      sb.AppendLine(CultureInfo.InvariantCulture, $"Parsed listings: {parsed.Length}");
+      sb.AppendLine(CultureInfo.InvariantCulture, $"Visible listings: {visible.Length}");
+      sb.AppendLine(CultureInfo.InvariantCulture, $"Filtered out: {parsed.Length - visible.Length}");
 
       foreach (var group in parsed.GroupBy(
           x => new { x.WorldID, x.WorldName }))
@@ -1546,6 +1561,7 @@ namespace MarketBoardPlugin.GUI
             : "-";
 
         sb.AppendLine(
+            CultureInfo.InvariantCulture,
             $"{group.Key.WorldName ?? data.WorldName ?? scope} " +
             $"[ID {group.Key.WorldID}, Logical DC {dc}]: " +
             $"{group.Count()} listings, " +
@@ -1558,6 +1574,7 @@ namespace MarketBoardPlugin.GUI
       foreach (var listing in visible.Take(20))
       {
         sb.AppendLine(
+            CultureInfo.InvariantCulture,
             $"World={listing.WorldName ?? data.WorldName ?? scope}, " +
             $"ID={listing.WorldID}, " +
             $"Unit={listing.PricePerUnit}, " +

@@ -51,7 +51,7 @@ namespace MarketBoardPlugin
       ImGui.TextDisabled("SAVED MARKET LISTINGS");
       ImGui.Separator();
 
-      ImGui.Columns(4, "recentHistoryColumns");
+      ImGui.Columns(4, "recentHistoryColumns", false);
       ImGui.Text("Name");
       ImGui.NextColumn();
       ImGui.Text("Unit price");
@@ -89,7 +89,6 @@ namespace MarketBoardPlugin
 
         ImGui.PopFont();
         ImGui.NextColumn();
-        ImGui.Separator();
         k += 1;
       }
 
