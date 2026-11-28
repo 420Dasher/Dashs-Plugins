@@ -484,9 +484,7 @@ namespace MarketBoardPlugin.GUI
                 if (ImGui.Selectable("Add to the shopping list") && this.marketData != null && this.selectedWorld >= 0)
                 {
                   MarketDataListing itm = this.marketData.Listings.OrderBy(l => l.PricePerUnit).ToList()[0];
-                  double price = this.plugin.Config.NoGilSalesTax
-                    ? itm.PricePerUnit
-                    : itm.PricePerUnit + (itm.Tax / itm.Quantity);
+                  double price = itm.PricePerUnit;
                   this.plugin.ShoppingList.Add(new SavedItem(item, price, itm.WorldName ?? this.worldList[this.selectedWorld].Item1));
                 }
 
@@ -676,9 +674,7 @@ namespace MarketBoardPlugin.GUI
                 }
 
                 ImGui.NextColumn();
-                double pricePerUnit = this.plugin.Config.NoGilSalesTax
-                  ? listing.PricePerUnit
-                  : listing.PricePerUnit + (listing.Tax / listing.Quantity);
+                double pricePerUnit = listing.PricePerUnit;
                 if (this.plugin.Config.PriceIconShown)
                 {
                   ImGui.Text(pricePerUnit.ToString("C", this.plugin.NumberFormatInfo));
