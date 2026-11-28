@@ -23,7 +23,7 @@ namespace MarketBoardPlugin
     /// </summary>
     /// <param name="plugin">The <see cref="MBPlugin"/>.</param>
     public MarketBoardShoppingListWindow(MBPlugin plugin)
-      : base("DMBF Shopping List")
+      : base("Dash's Market Board - Shopping List###DMBF Shopping List")
     {
       this.Plugin = plugin ?? throw new ArgumentNullException(nameof(plugin));
 

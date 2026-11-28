@@ -20,7 +20,7 @@ namespace MarketBoardPlugin
     /// </summary>
     /// <param name="plugin">The <see cref="MBPlugin"/>.</param>
     public MarketBoardConfigWindow(MBPlugin plugin)
-      : base("DashsMarketBoardFork Settings")
+      : base("Dash's Market Board - Settings###DashsMarketBoardFork Settings")
     {
       this.Flags = ImGuiWindowFlags.AlwaysAutoResize;
       this.SizeConstraints = new WindowSizeConstraints

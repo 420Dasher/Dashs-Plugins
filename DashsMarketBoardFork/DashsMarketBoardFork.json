@@ -1,8 +1,8 @@
 {
   "Author": "Dash + AI (original by fmauNeko)",
-  "Name": "DashsMarketBoardFork",
+  "Name": "Dash's Market Board (Fork)",
   "InternalName": "DashsMarketBoardFork",
-  "AssemblyVersion": "0.1.1.2",
+  "AssemblyVersion": "0.1.1.3",
   "DalamudApiLevel": 15,
   "ApplicableVersion": "any",
   "LoadRequiredState": 0,
@@ -10,7 +10,7 @@
   "CanUnloadAsync": false,
   "LoadPriority": 0,
   "Punchline": "Your reliable Market Board companion.",
-  "Description": "A maintained fork of fmauNeko's Market Board plugin focused on reliable Universalis listings and accurate cross-world market information. /dmbf to open.",
+  "Description": "A maintained fork of fmauNeko's original Market Board plugin, featuring restored cross-world and cross-data-center compatibility, accurate Universalis data representation, configurable listing freshness indicators, and a refined user interface.\n\nIncludes shopping lists, favorites, search history, market charts and in-game context menu integration.\n\nOriginal work by fmauNeko. Market data provided by Universalis.\n\nUse /dmbf to open the plugin.",
   "RepoUrl": "https://github.com/420Dasher/Dashs-Plugins",
   "Tags": [
     "market",

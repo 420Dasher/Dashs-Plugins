@@ -128,7 +128,7 @@ namespace MarketBoardPlugin.GUI
     /// </summary>
     /// <param name="plugin">The <see cref="MBPlugin"/>.</param>
     public MarketBoardWindow(MBPlugin plugin)
-      : base("DashsMarketBoardFork")
+      : base("Dash's Market Board (Fork)###DashsMarketBoardFork")
     {
       this.plugin = plugin ?? throw new ArgumentNullException(nameof(plugin));
       this.Flags = ImGuiWindowFlags.NoScrollbar;
