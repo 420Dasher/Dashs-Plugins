@@ -423,6 +423,7 @@ namespace MarketBoardPlugin.GUI
             if (ImGui.Selectable("Remove from the favorites"))
             {
               this.plugin.Config.Favorites.Remove(item.Value.RowId);
+              this.plugin.PluginInterface.SavePluginConfig(this.plugin.Config);
             }
 
             ImGui.EndPopup();
@@ -485,21 +486,41 @@ namespace MarketBoardPlugin.GUI
 
               if (ImGui.BeginPopupContextItem("itemContextMenu" + category.Key.Name.ExtractText() + i))
               {
-                if (this.selectedItem != null && this.selectedItem.Value.RowId != item.RowId)
+                if (this.selectedItem?.RowId != item.RowId)
                 {
                   this.ChangeSelectedItem(item.RowId);
                 }
 
-                if (ImGui.Selectable("Add to the shopping list") && this.marketData != null && this.selectedWorld >= 0)
+                var canAddToShoppingList =
+                    this.marketData != null
+                    && this.marketData.ItemId == item.RowId
+                    && this.marketData.Listings.Count > 0
+                    && this.selectedWorld >= 0
+                    && this.selectedWorld < this.worldList.Count;
+
+                ImGui.BeginDisabled(!canAddToShoppingList);
+
+                if (ImGui.Selectable("Add to the shopping list")
+                    && canAddToShoppingList)
                 {
-                  MarketDataListing itm = this.marketData.Listings.OrderBy(l => l.PricePerUnit).ToList()[0];
-                  double price = itm.PricePerUnit;
-                  this.plugin.ShoppingList.Add(new SavedItem(item, price, itm.WorldName ?? this.worldList[this.selectedWorld].Item1));
+                  var listing = this.marketData!.Listings.MinBy(l => l.PricePerUnit);
+
+                  if (listing != null)
+                  {
+                    this.plugin.ShoppingList.Add(
+                        new SavedItem(
+                            item,
+                            listing.PricePerUnit,
+                            listing.WorldName ?? "Unknown world"));
+                  }
                 }
+
+                ImGui.EndDisabled();
 
                 if (ImGui.Selectable("Add to the favorites"))
                 {
                   this.plugin.Config.Favorites.Add(item.RowId);
+                  this.plugin.PluginInterface.SavePluginConfig(this.plugin.Config);
                 }
 
                 ImGui.EndPopup();
@@ -598,6 +619,7 @@ namespace MarketBoardPlugin.GUI
               this.selectedWorld = this.worldList.IndexOf(world);
               this.plugin.Config.CrossDataCenter = this.selectedWorld == 0;
               this.plugin.Config.CrossWorld = this.selectedWorld == 1;
+              this.plugin.PluginInterface.SavePluginConfig(this.plugin.Config);
               this.ResetMarketData();
             }
 
@@ -966,7 +988,16 @@ namespace MarketBoardPlugin.GUI
 
     internal void ChangeSelectedItem(uint itemId, bool noHistory = false)
     {
-      this.selectedItem = this.items.Single(i => i.RowId == itemId);
+      var item = this.plugin.DataManager.Excel
+          .GetSheet<Item>().GetRowOrDefault(itemId);
+
+      if (itemId == 0 || !item.HasValue)
+      {
+        this.plugin.Log.Warning("DMBF: Invalid item ID {0}.", itemId);
+        return;
+      }
+
+      this.selectedItem = item.Value;
 
       this.RefreshMarketData();
       if (!noHistory)
@@ -1040,32 +1071,22 @@ namespace MarketBoardPlugin.GUI
     /// </summary>
     private void UpdateCategoriesAndItems()
     {
-      if (!string.IsNullOrEmpty(this.searchString))
-      {
-        this.enumerableCategoriesAndItems = this.sortedCategoriesAndItems.Where(c => (this.itemCategory == 0 || (this.itemCategory > 0 && c.Key.Category == this.itemCategory)))
+      var search = this.searchString.ToUpperInvariant();
+
+      this.enumerableCategoriesAndItems = this.sortedCategoriesAndItems
+          .Where(c => this.itemCategory == 0
+              || (this.itemCategory > 0 && c.Key.Category == this.itemCategory))
           .Select(kv => new KeyValuePair<ItemSearchCategory, List<Item>>(
-            kv.Key,
-            kv.Value
-              .Where(i =>
-                i.Name.ExtractText().ToUpperInvariant().Contains(this.searchString.ToUpperInvariant(), StringComparison.InvariantCulture))
-              .Where(i => i.LevelEquip >= this.lvlmin && i.LevelEquip <= this.lvlmax)
-              .Where(i => i.ClassJobCategory.Value.HasClass(this.selectedClassJob))
-              .ToList()))
+              kv.Key,
+              kv.Value
+                  .Where(i => search.Length == 0
+                      || i.Name.ExtractText().ToUpperInvariant()
+                          .Contains(search, StringComparison.InvariantCulture))
+                  .Where(i => i.LevelEquip >= this.lvlmin && i.LevelEquip <= this.lvlmax)
+                  .Where(i => i.ClassJobCategory.Value.HasClass(this.selectedClassJob))
+                  .ToList()))
           .Where(kv => kv.Value.Count > 0)
           .ToList();
-      }
-      else
-      {
-        this.enumerableCategoriesAndItems = this.sortedCategoriesAndItems.Where(c => (this.itemCategory == 0 || (this.itemCategory > 0 && c.Key.Category == this.itemCategory)))
-          .Select(kv => new KeyValuePair<ItemSearchCategory, List<Item>>(
-            kv.Key,
-            kv.Value
-              .Where(i => i.LevelEquip >= this.lvlmin && i.LevelEquip <= this.lvlmax)
-              .Where(i => i.ClassJobCategory.Value.HasClass(this.selectedClassJob))
-              .ToList()))
-          .Where(kv => kv.Value.Count > 0)
-          .ToList();
-      }
 
       this.lastSearchString = this.searchString;
       this.lastItemCategory = this.itemCategory;
@@ -1562,10 +1583,7 @@ namespace MarketBoardPlugin.GUI
 
         sb.AppendLine(
             CultureInfo.InvariantCulture,
-            $"{group.Key.WorldName ?? data.WorldName ?? scope} " +
-            $"[ID {group.Key.WorldID}, Logical DC {dc}]: " +
-            $"{group.Count()} listings, " +
-            $"minimum {group.Min(x => x.PricePerUnit)} gil");
+            $"{group.Key.WorldName ?? data.WorldName ?? scope} [ID {group.Key.WorldID}, Logical DC {dc}]: {group.Count()} listings, minimum {group.Min(x => x.PricePerUnit)} gil");
       }
 
       sb.AppendLine();
@@ -1575,13 +1593,7 @@ namespace MarketBoardPlugin.GUI
       {
         sb.AppendLine(
             CultureInfo.InvariantCulture,
-            $"World={listing.WorldName ?? data.WorldName ?? scope}, " +
-            $"ID={listing.WorldID}, " +
-            $"Unit={listing.PricePerUnit}, " +
-            $"Qty={listing.Quantity}, " +
-            $"Total={listing.Total}, " +
-            $"Tax={listing.Tax}, " +
-            $"HQ={listing.Hq}");
+            $"World={listing.WorldName ?? data.WorldName ?? scope}, ID={listing.WorldID}, Unit={listing.PricePerUnit}, Qty={listing.Quantity}, Total={listing.Total}, Tax={listing.Tax}, HQ={listing.Hq}");
       }
 
       return sb.ToString();

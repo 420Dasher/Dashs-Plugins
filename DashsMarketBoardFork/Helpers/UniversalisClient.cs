@@ -195,32 +195,6 @@ namespace MarketBoardPlugin.Helpers
     }
 
     /// <summary>
-    /// Checks if the Universalis API is up and running.
-    /// </summary>
-    /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns><c>true</c> if the Universalis API is up; otherwise, <c>false</c>.</returns>
-    public async Task<bool> CheckStatus(CancellationToken cancellationToken)
-    {
-      try
-      {
-        await this.GetDataCenters(cancellationToken).ConfigureAwait(false);
-      }
-      catch (HttpRequestException ex)
-      {
-        this.plugin.Log.Warning(ex, "Universalis seems down.");
-        return false;
-      }
-      catch (JsonException ex)
-      {
-        this.plugin.Log.Warning(ex, "Universalis seems down.");
-        return false;
-      }
-
-      this.plugin.Log.Verbose("Universalis seems up.");
-      return true;
-    }
-
-    /// <summary>
     /// Disposes the Universalis client resources.
     /// </summary>
     public void Dispose()

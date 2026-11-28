@@ -47,8 +47,6 @@ namespace MarketBoardPlugin
       this.Checkbox("Exclude tax from totals", "Exclude sales tax from listing totals. Unit prices are always tax-exclusive.", this.Plugin.Config.NoGilSalesTax, (v) =>
       {
         this.Plugin.Config.NoGilSalesTax = v;
-        this.Plugin.PluginInterface.SavePluginConfig(this.Plugin.Config);
-        this.Plugin.ResetMarketData();
       });
 
       this.Checkbox("Hide recent sales", "Toggles whether the recent history is disabled", this.Plugin.Config.RecentHistoryDisabled, (v) => this.Plugin.Config.RecentHistoryDisabled = v);
@@ -62,7 +60,6 @@ namespace MarketBoardPlugin
       this.Checkbox("Include Oceania DC", "Toggles whether the Oceania DC should be included in the Cross-DC filter", this.Plugin.Config.IncludeOceaniaDC, (v) =>
       {
         this.Plugin.Config.IncludeOceaniaDC = v;
-        this.Plugin.PluginInterface.SavePluginConfig(this.Plugin.Config);
         this.Plugin.ResetMarketData();
       });
 
@@ -97,6 +94,7 @@ namespace MarketBoardPlugin
       var itemRefreshTimeout = this.Plugin.Config.ItemRefreshTimeout;
       ImGui.SetNextItemWidth(120);
       ImGui.InputInt("Cache duration (ms)###refreshTimeout", ref itemRefreshTimeout);
+      itemRefreshTimeout = Math.Max(0, itemRefreshTimeout);
       if (this.Plugin.Config.ItemRefreshTimeout != itemRefreshTimeout)
       {
         this.Plugin.Config.ItemRefreshTimeout = itemRefreshTimeout;
@@ -106,6 +104,7 @@ namespace MarketBoardPlugin
       var listingCount = this.Plugin.Config.ListingCount;
       ImGui.SetNextItemWidth(120);
       ImGui.InputInt("Listing count###listingCount", ref listingCount);
+      listingCount = Math.Max(1, listingCount);
       if (this.Plugin.Config.ListingCount != listingCount)
       {
         this.Plugin.Config.ListingCount = listingCount;
@@ -115,6 +114,7 @@ namespace MarketBoardPlugin
       var historyCount = this.Plugin.Config.HistoryCount;
       ImGui.SetNextItemWidth(120);
       ImGui.InputInt("Sales history count###historyCount", ref historyCount);
+      historyCount = Math.Max(0, historyCount);
       if (this.Plugin.Config.HistoryCount != historyCount)
       {
         this.Plugin.Config.HistoryCount = historyCount;

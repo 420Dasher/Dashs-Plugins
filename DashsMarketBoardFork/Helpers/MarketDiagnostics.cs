@@ -43,18 +43,13 @@ namespace MarketBoardPlugin.Helpers
 
         sb.AppendLine(
             CultureInfo.InvariantCulture,
-            $"{group.Key}: {ordered.Length} listings, " +
-            $"minimum {Read(ordered[0], "pricePerUnit")} gil");
+            $"{group.Key}: {ordered.Length} listings, minimum {Read(ordered[0], "pricePerUnit")} gil");
 
         foreach (var listing in ordered.Take(5))
         {
           sb.AppendLine(
               CultureInfo.InvariantCulture,
-              $"  Unit={Read(listing, "pricePerUnit")}, " +
-              $"Qty={Read(listing, "quantity")}, " +
-              $"Total={Read(listing, "total")}, " +
-              $"Tax={Read(listing, "tax")}, " +
-              $"HQ={Read(listing, "hq")}");
+              $"  Unit={Read(listing, "pricePerUnit")}, Qty={Read(listing, "quantity")}, Total={Read(listing, "total")}, Tax={Read(listing, "tax")}, HQ={Read(listing, "hq")}");
         }
       }
 

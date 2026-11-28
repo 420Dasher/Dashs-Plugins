@@ -225,9 +225,15 @@ namespace MarketBoardPlugin
         // Save config
         this.PluginInterface.SavePluginConfig(this.Config);
 
-        // Remove windows
+        // Unsubscribe UI events before disposing windows.
+        this.PluginInterface.UiBuilder.Draw -= this.DrawUi;
+        this.PluginInterface.UiBuilder.OpenConfigUi -= this.OpenConfigUi;
+        this.PluginInterface.UiBuilder.OpenMainUi -= this.OpenMainUi;
+
+        // Cancel market requests before disposing the HTTP client.
         this.windowSystem.RemoveAllWindows();
         this.marketBoardWindow.Dispose();
+        this.UniversalisClient.Dispose();
 
         // Remove command handlers
         this.CommandManager.RemoveHandler("/dmbf");
