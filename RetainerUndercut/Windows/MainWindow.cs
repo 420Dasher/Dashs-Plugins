@@ -251,17 +251,19 @@ public sealed class MainWindow : Window
         ImGui.PushID(allRetainers ? "all" : "current");
         ImGui.BeginDisabled(!canStart);
         ImGui.PushStyleVar(ImGuiStyleVar.ButtonTextAlign, new Vector2(0.5f));
+        const string previewLabel = "Run Preview";
+        const string applyLabel = "Apply Prices";
         var style = ImGui.GetStyle();
         var buttonSize = new Vector2(
-            MathF.Max(ImGui.CalcTextSize("Preview").X, ImGui.CalcTextSize("Apply Prices").X) + 2f * style.FramePadding.X,
+            MathF.Max(ImGui.CalcTextSize(previewLabel).X, ImGui.CalcTextSize(applyLabel).X) + 2f * style.FramePadding.X,
             ImGui.GetFrameHeight());
         var fitSideBySide = 2f * buttonSize.X + style.ItemSpacing.X <= ImGui.GetContentRegionAvail().X;
-        var preview = ImGui.Button("Preview", buttonSize);
+        var preview = ImGui.Button(previewLabel, buttonSize);
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("Check listings without changing prices.");
         if (fitSideBySide)
             ImGui.SameLine();
-        var apply = ImGui.Button("Apply Prices", buttonSize);
+        var apply = ImGui.Button(applyLabel, buttonSize);
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("Start a live repricing run for this scope.");
         ImGui.PopStyleVar();
