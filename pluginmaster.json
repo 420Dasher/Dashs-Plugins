@@ -55,10 +55,10 @@
     "IsTestingExclusive": false,
     "DownloadLinkUpdate": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/main/plugins/RetainerUndercut/latest.zip",
     "DownloadLinkTesting": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/testing/plugins/RetainerUndercut/latest.zip",
-    "TestingAssemblyVersion": "0.1.3.5",
+    "TestingAssemblyVersion": "0.2.0.0",
     "TestingDalamudApiLevel": 15,
-    "TestingChangelog": "DEV3 brings the quick-run overlay into the active Dalamud theme with matching Run Preview and Apply Prices buttons, readable status, and clear run scope during transitions. Existing native window anchoring is preserved.",
-    "LastUpdate": 1796049026
+    "TestingChangelog": "Modernizes the dashboard with clearer run scopes, automatic fitting, and organized results, item rules and settings. The quick-run overlay and dashboard follow the active Dalamud theme. Includes the canonical installer icon URL and preserves existing repricing safeguards.",
+    "LastUpdate": 1796049863
   },
   {
     "Author": "Dash + AI",
