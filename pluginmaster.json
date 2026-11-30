@@ -55,10 +55,10 @@
     "IsTestingExclusive": false,
     "DownloadLinkUpdate": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/main/plugins/RetainerUndercut/latest.zip",
     "DownloadLinkTesting": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/testing/plugins/RetainerUndercut/latest.zip",
-    "TestingAssemblyVersion": "0.1.3.3",
+    "TestingAssemblyVersion": "0.1.3.4",
     "TestingDalamudApiLevel": 15,
-    "TestingChangelog": "Fixes dashboard auto-fit on open and when switching tabs. A manual window resize still takes precedence, and Preview and Apply Prices labels are centered in their equal-size buttons.",
-    "LastUpdate": 1796047369
+    "TestingChangelog": "Renames the dashboard Preview action to Run Preview for more balanced text spacing alongside Apply Prices in both retainer scope rows.",
+    "LastUpdate": 1796047794
   },
   {
     "Author": "Dash + AI",
