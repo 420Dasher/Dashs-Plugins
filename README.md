@@ -1,6 +1,6 @@
 # Dash's Plugins
 
-Custom Dalamud plugin repository maintained by Dash + AI.
+Custom Dalamud plugin repository maintained by 420Dasher.
 
 Active plugins:
 - SpotifyTrackHonorific
@@ -98,6 +98,9 @@ Example rotating format:
 
 ### AI-Assisted Development
 
-**ChatGPT (OpenAI) – AI Development Collaborator**
+These plugins are developed and maintained by 420Dasher with AI-assisted development support from OpenAI.
 
-Development collaboration, architecture, implementation, debugging, refactoring, testing assistance, and documentation. All AI-assisted contributions are reviewed and tested by the repository maintainer.
+- **ChatGPT** — Original development partner, contributing to plugin concepts, architecture, implementation, debugging, refactoring, testing assistance, documentation, and the creation of the DashDev development and publication toolkit.
+- **Codex** — Ongoing development partner, contributing to local source development, code analysis, debugging, compilation, validation, and release preparation.
+
+420Dasher reviews AI-assisted contributions and retains control of all development decisions, in-game testing, and release approvals.
