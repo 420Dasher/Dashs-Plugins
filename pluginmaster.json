@@ -55,10 +55,10 @@
     "IsTestingExclusive": false,
     "DownloadLinkUpdate": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/main/plugins/RetainerUndercut/latest.zip",
     "DownloadLinkTesting": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/testing/plugins/RetainerUndercut/latest.zip",
-    "TestingAssemblyVersion": "0.1.3.2",
+    "TestingAssemblyVersion": "0.1.3.3",
     "TestingDalamudApiLevel": 15,
-    "TestingChangelog": "DEV2 dashboard follow-up gives Preview and Apply Prices matching button dimensions and fits the window to the current content. Manual resizing is remembered and automatic fit can be restored in Settings.",
-    "LastUpdate": 1796046289
+    "TestingChangelog": "Fixes dashboard auto-fit on open and when switching tabs. A manual window resize still takes precedence, and Preview and Apply Prices labels are centered in their equal-size buttons.",
+    "LastUpdate": 1796047369
   },
   {
     "Author": "Dash + AI",
