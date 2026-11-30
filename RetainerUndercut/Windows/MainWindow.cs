@@ -19,9 +19,7 @@ public sealed class MainWindow : Window
     private string matchlistInput = string.Empty;
     private string matchlistFeedback = string.Empty;
     private (uint ItemId, bool IsHq)? ruleToOpen;
-    private Vector2? lastFittedSize;
-    private Vector2 lastFitDisplaySize;
-    private float lastFitFontSize;
+    private Vector2? resizeStartSize;
 
     public MainWindow(
         RetainerListingScanner scanner,
@@ -43,14 +41,17 @@ public sealed class MainWindow : Window
 
     public override void Draw()
     {
+        var fittingPaused = TrackManualResize();
         DrawActiveRun();
 
         var wideLayout = false;
+        float? contentBottom = null;
         if (ImGui.BeginTabBar("##RetainerUndercutMainTabs"))
         {
             if (ImGui.BeginTabItem("Home"))
             {
                 wideLayout = DrawRunAndPreviewTab();
+                contentBottom = ImGui.GetCursorPosY();
                 ImGui.EndTabItem();
             }
 
@@ -58,6 +59,7 @@ public sealed class MainWindow : Window
             {
                 wideLayout = true;
                 DrawItemRulesTab();
+                contentBottom = ImGui.GetCursorPosY();
                 ImGui.EndTabItem();
             }
 
@@ -65,54 +67,76 @@ public sealed class MainWindow : Window
             {
                 wideLayout = true;
                 DrawPricingAndMatchlistTab();
+                contentBottom = ImGui.GetCursorPosY();
                 ImGui.EndTabItem();
             }
 
             ImGui.EndTabBar();
         }
 
-        FitDashboard(wideLayout);
+        // EndTabBar can reserve the previous tab's height during a switch.
+        if (!fittingPaused && configuration.AutoFitDashboard && contentBottom is { } bottom)
+            FitDashboard(wideLayout, bottom);
     }
 
-    private void FitDashboard(bool wideLayout)
+    private bool TrackManualResize()
     {
-        if (!configuration.AutoFitDashboard || ImGui.IsWindowDocked())
+        var docked = ImGui.IsWindowDocked();
+        if (!configuration.AutoFitDashboard || docked)
         {
-            lastFittedSize = null;
-            return;
+            resizeStartSize = null;
+            return docked;
         }
 
         var size = ImGui.GetWindowSize();
-        var display = ImGui.GetIO().DisplaySize;
-        var fontSize = ImGui.GetFontSize();
+        if (ImGui.IsMouseClicked(ImGuiMouseButton.Left) && IsOverWindowResizeHandle(size))
+            resizeStartSize = size;
 
-        // The outer window has only been sized by ImGui since our last draw.
-        // Honor a resize from its native grip and keep ImGui's saved dimensions.
-        if (lastFittedSize is { } previous &&
-            !ImGui.IsWindowAppearing() &&
-            display == lastFitDisplaySize &&
-            fontSize == lastFitFontSize &&
-            Vector2.DistanceSquared(size, previous) > 1f)
+        if (resizeStartSize is not { } startSize)
+            return false;
+
+        var holdingResize = ImGui.IsMouseDown(ImGuiMouseButton.Left);
+        if (!holdingResize)
+            resizeStartSize = null;
+
+        if (Vector2.DistanceSquared(size, startSize) > 1f)
         {
             configuration.AutoFitDashboard = false;
             configuration.Save();
-            lastFittedSize = null;
-            return;
+            resizeStartSize = null;
+            return true;
         }
 
+        return holdingResize;
+    }
+
+    private static bool IsOverWindowResizeHandle(Vector2 size)
+    {
+        var cursor = ImGui.GetMouseCursor();
+        if (cursor is not (ImGuiMouseCursor.ResizeEw or ImGuiMouseCursor.ResizeNs or
+            ImGuiMouseCursor.ResizeNwse or ImGuiMouseCursor.ResizeNesw) ||
+            !ImGui.IsWindowHovered(ImGuiHoveredFlags.RootAndChildWindows | ImGuiHoveredFlags.AllowWhenBlockedByActiveItem))
+            return false;
+
+        // A table column can also request a resize cursor. Require the outer window edge.
+        var mouse = ImGui.GetMousePos() - ImGui.GetWindowPos();
+        var tolerance = ImGui.GetFrameHeight();
+        return MathF.Min(MathF.Abs(mouse.X), MathF.Abs(mouse.X - size.X)) <= tolerance ||
+            MathF.Min(MathF.Abs(mouse.Y), MathF.Abs(mouse.Y - size.Y)) <= tolerance;
+    }
+
+    private static void FitDashboard(bool wideLayout, float contentBottom)
+    {
+        var display = ImGui.GetIO().DisplaySize;
         var padding = ImGui.GetStyle().WindowPadding;
-        var preferredWidth = (wideLayout ? 680f : 480f) * (fontSize / 14f);
-        var contentHeight = ImGui.GetCursorPosY() + padding.Y;
+        var preferredWidth = (wideLayout ? 680f : 480f) * (ImGui.GetFontSize() / 14f);
+        var contentHeight = contentBottom + padding.Y;
         var target = new Vector2(
             MathF.Min(MathF.Ceiling(preferredWidth), MathF.Max(1f, display.X - 24f)),
             MathF.Min(MathF.Ceiling(contentHeight), MathF.Max(1f, display.Y - 48f)));
 
-        if (Vector2.DistanceSquared(size, target) > 1f)
+        if (Vector2.DistanceSquared(ImGui.GetWindowSize(), target) > 1f)
             ImGui.SetWindowSize(target, ImGuiCond.Always);
-
-        lastFittedSize = ImGui.GetWindowSize();
-        lastFitDisplaySize = display;
-        lastFitFontSize = fontSize;
     }
 
     private void DrawActiveRun()
@@ -226,6 +250,7 @@ public sealed class MainWindow : Window
 
         ImGui.PushID(allRetainers ? "all" : "current");
         ImGui.BeginDisabled(!canStart);
+        ImGui.PushStyleVar(ImGuiStyleVar.ButtonTextAlign, new Vector2(0.5f));
         var style = ImGui.GetStyle();
         var buttonSize = new Vector2(
             MathF.Max(ImGui.CalcTextSize("Preview").X, ImGui.CalcTextSize("Apply Prices").X) + 2f * style.FramePadding.X,
@@ -239,6 +264,7 @@ public sealed class MainWindow : Window
         var apply = ImGui.Button("Apply Prices", buttonSize);
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("Start a live repricing run for this scope.");
+        ImGui.PopStyleVar();
         ImGui.EndDisabled();
         ImGui.PopID();
 
@@ -909,7 +935,7 @@ public sealed class MainWindow : Window
         if (ImGui.Checkbox("Automatically fit dashboard", ref autoFit))
         {
             configuration.AutoFitDashboard = autoFit;
-            lastFittedSize = null;
+            resizeStartSize = null;
             configuration.Save();
         }
         if (ImGui.IsItemHovered())
