@@ -8,6 +8,8 @@ namespace RetainerUndercut.Windows;
 
 public sealed class MainWindow : Window
 {
+    private static readonly string DisplayVersion = typeof(Plugin).Assembly.GetName().Version?.ToString() ?? "unknown";
+
     private readonly RetainerListingScanner scanner;
     private readonly SingleListingMarketCheck marketCheck;
     private readonly AutoRetainerUndercutRunner autoRunner;
@@ -16,6 +18,8 @@ public sealed class MainWindow : Window
 
     private string matchlistInput = string.Empty;
     private string matchlistFeedback = string.Empty;
+    private (uint ItemId, bool IsHq)? ruleToOpen;
+    private Vector2? resizeStartSize;
 
     public MainWindow(
         RetainerListingScanner scanner,
@@ -23,7 +27,7 @@ public sealed class MainWindow : Window
         AutoRetainerUndercutRunner autoRunner,
         MultiRetainerUndercutRunner multiRunner,
         Configuration configuration)
-        : base("Retainer Undercut - v0.1.3###RetainerUndercutMain")
+        : base($"Retainer Undercut - v{DisplayVersion}###RetainerUndercutMain")
     {
         this.scanner = scanner;
         this.marketCheck = marketCheck;
@@ -31,223 +35,249 @@ public sealed class MainWindow : Window
         this.multiRunner = multiRunner;
         this.configuration = configuration;
 
-        Size = new Vector2(1120, 790);
+        Size = new Vector2(480, 240);
         SizeCondition = ImGuiCond.FirstUseEver;
     }
 
     public override void Draw()
     {
-        ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, 4f);
-        ImGui.PushStyleVar(ImGuiStyleVar.TabRounding, 4f);
-        ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(8f, 6f));
+        var fittingPaused = TrackManualResize();
+        DrawActiveRun();
 
-        DrawHeader();
-        ImGui.Spacing();
-
+        var wideLayout = false;
+        float? contentBottom = null;
         if (ImGui.BeginTabBar("##RetainerUndercutMainTabs"))
         {
             if (ImGui.BeginTabItem("Home"))
             {
-                DrawRunAndPreviewTab();
+                wideLayout = DrawRunAndPreviewTab();
+                contentBottom = ImGui.GetCursorPosY();
                 ImGui.EndTabItem();
             }
 
             if (ImGui.BeginTabItem($"Item Rules ({configuration.ItemRules.Count})###ItemRulesTab"))
             {
+                wideLayout = true;
                 DrawItemRulesTab();
+                contentBottom = ImGui.GetCursorPosY();
                 ImGui.EndTabItem();
             }
 
             if (ImGui.BeginTabItem("Settings"))
             {
+                wideLayout = true;
                 DrawPricingAndMatchlistTab();
+                contentBottom = ImGui.GetCursorPosY();
                 ImGui.EndTabItem();
             }
 
             ImGui.EndTabBar();
         }
 
-        ImGui.PopStyleVar(3);
+        // EndTabBar can reserve the previous tab's height during a switch.
+        if (!fittingPaused && configuration.AutoFitDashboard && contentBottom is { } bottom)
+            FitDashboard(wideLayout, bottom);
     }
 
-    private void DrawHeader()
+    private bool TrackManualResize()
     {
-        var busy = multiRunner.IsRunning || autoRunner.IsRunning || marketCheck.IsBusy;
-        var state = multiRunner.IsRunning
-            ? (multiRunner.DryRunMode ? "PREVIEWING ALL RETAINERS" : "UPDATING ALL RETAINERS")
-            : autoRunner.IsRunning
-                ? (autoRunner.DryRunMode ? "PREVIEWING CURRENT RETAINER" : "UPDATING CURRENT RETAINER")
-                : marketCheck.IsBusy
-                    ? "CHECKING ONE ITEM"
-                    : "READY";
-
-        ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(0.40f, 0.88f, 0.68f, 1f));
-        ImGui.TextUnformatted("Retainer Undercut");
-        ImGui.PopStyleColor();
-        ImGui.SameLine();
-        ImGui.TextDisabled("v0.1.3");
-        ImGui.TextDisabled("Preview first. Apply only when the results look right.");
-        ImGui.Separator();
-
-        if (ImGui.BeginTable("##HeaderStatus", 3, ImGuiTableFlags.SizingStretchSame | ImGuiTableFlags.BordersInnerV))
+        var docked = ImGui.IsWindowDocked();
+        if (!configuration.AutoFitDashboard || docked)
         {
-            ImGui.TableNextRow();
-            DrawStatusCell("STATUS", state, busy ? "Pricing is currently running" : "Ready for a preview");
-            DrawStatusCell("RETAINERS", $"{multiRunner.EnabledRetainerCount} of {multiRunner.AvailableRetainers.Count} enabled", $"{multiRunner.EnabledListingCount} listings");
-            DrawStatusCell("YOUR SETTINGS", BuildHumanPricingSummary(), BuildHumanSafetySummary());
-            ImGui.EndTable();
+            resizeStartSize = null;
+            return docked;
+        }
+
+        var size = ImGui.GetWindowSize();
+        if (ImGui.IsMouseClicked(ImGuiMouseButton.Left) && IsOverWindowResizeHandle(size))
+            resizeStartSize = size;
+
+        if (resizeStartSize is not { } startSize)
+            return false;
+
+        var holdingResize = ImGui.IsMouseDown(ImGuiMouseButton.Left);
+        if (!holdingResize)
+            resizeStartSize = null;
+
+        if (Vector2.DistanceSquared(size, startSize) > 1f)
+        {
+            configuration.AutoFitDashboard = false;
+            configuration.Save();
+            resizeStartSize = null;
+            return true;
+        }
+
+        return holdingResize;
+    }
+
+    private static bool IsOverWindowResizeHandle(Vector2 size)
+    {
+        var cursor = ImGui.GetMouseCursor();
+        if (cursor is not (ImGuiMouseCursor.ResizeEw or ImGuiMouseCursor.ResizeNs or
+            ImGuiMouseCursor.ResizeNwse or ImGuiMouseCursor.ResizeNesw) ||
+            !ImGui.IsWindowHovered(ImGuiHoveredFlags.RootAndChildWindows | ImGuiHoveredFlags.AllowWhenBlockedByActiveItem))
+            return false;
+
+        // A table column can also request a resize cursor. Require the outer window edge.
+        var mouse = ImGui.GetMousePos() - ImGui.GetWindowPos();
+        var tolerance = ImGui.GetFrameHeight();
+        return MathF.Min(MathF.Abs(mouse.X), MathF.Abs(mouse.X - size.X)) <= tolerance ||
+            MathF.Min(MathF.Abs(mouse.Y), MathF.Abs(mouse.Y - size.Y)) <= tolerance;
+    }
+
+    private static void FitDashboard(bool wideLayout, float contentBottom)
+    {
+        var display = ImGui.GetIO().DisplaySize;
+        var padding = ImGui.GetStyle().WindowPadding;
+        var preferredWidth = (wideLayout ? 680f : 480f) * (ImGui.GetFontSize() / 14f);
+        var contentHeight = contentBottom + padding.Y;
+        var target = new Vector2(
+            MathF.Min(MathF.Ceiling(preferredWidth), MathF.Max(1f, display.X - 24f)),
+            MathF.Min(MathF.Ceiling(contentHeight), MathF.Max(1f, display.Y - 48f)));
+
+        if (Vector2.DistanceSquared(ImGui.GetWindowSize(), target) > 1f)
+            ImGui.SetWindowSize(target, ImGuiCond.Always);
+    }
+
+    private void DrawActiveRun()
+    {
+        if (multiRunner.IsRunning)
+        {
+            var mode = multiRunner.DryRunMode ? "Preview" : "Applying prices";
+            DrawActiveRunStatus(
+                $"{mode} · All enabled retainers · {multiRunner.CurrentRetainerNumber}/{multiRunner.TotalRetainers} · " +
+                $"{multiRunner.CurrentRetainerName} · {FormatDuration(multiRunner.RunElapsed)}",
+                multiRunner.DryRunMode,
+                multiRunner.RequestStop);
+        }
+        else if (autoRunner.IsRunning)
+        {
+            var mode = autoRunner.DryRunMode ? "Preview" : "Applying prices";
+            DrawActiveRunStatus(
+                $"{mode} · {autoRunner.RetainerName} · {autoRunner.CurrentNumber}/{autoRunner.TotalItems} · " +
+                $"{autoRunner.CurrentItemName} · {FormatDuration(autoRunner.RunElapsed)}",
+                autoRunner.DryRunMode,
+                autoRunner.RequestStop);
+        }
+        else if (marketCheck.IsBusy)
+        {
+            ImGui.TextUnformatted("Checking a listing");
+            ImGui.Separator();
         }
     }
 
-    private static void DrawStatusCell(string label, string value, string detail)
+    private static void DrawActiveRunStatus(string status, bool dryRun, Action requestStop)
     {
-        ImGui.TableNextColumn();
-        ImGui.TextDisabled(label);
-        ImGui.TextUnformatted(value);
-        ImGui.TextDisabled(detail);
+        if (ImGui.Button(dryRun ? "Stop Preview##stop_run" : "EMERGENCY STOP##stop_run"))
+            requestStop();
+
+        ImGui.SameLine();
+        ImGui.TextWrapped(status);
+        ImGui.Separator();
     }
 
-    private void DrawRunAndPreviewTab()
+    private bool DrawRunAndPreviewTab()
     {
-        DrawSectionHeader(
-            "Update market prices",
-            "Preview checks your listings without changing anything.");
+        if (!multiRunner.IsRunning && !autoRunner.IsRunning)
+            DrawRunControls();
 
-        DrawRunControlBar();
         ImGui.Spacing();
+        var wideLayout = DrawLatestRun();
 
-        DrawRunProgressAndCounters();
         ImGui.Spacing();
-
-        DrawLatestSuggestions();
-        ImGui.Spacing();
-
         if (ImGui.CollapsingHeader(
-                $"Manage retainers ({multiRunner.EnabledRetainerCount}/{multiRunner.AvailableRetainers.Count} enabled)##manage_retainers"))
+                $"Manage retainers · {multiRunner.EnabledRetainerCount}/{multiRunner.AvailableRetainers.Count} enabled###manage_retainers"))
         {
+            wideLayout = true;
             DrawRetainerOverview();
         }
 
-        ImGui.Spacing();
-        DrawLatestRunChanges();
+        return DrawLatestRunChanges() || wideLayout;
     }
-    private void DrawRunControlBar()
+
+    private void DrawRunControls()
     {
-        var allCanStart = multiRunner.CanStartAll;
+        var retainersLoaded = multiRunner.AvailableRetainers.Count > 0;
+        var allCanStart = retainersLoaded && multiRunner.CanStartAll;
+        var allStatus = allCanStart
+            ? $"Ready · {multiRunner.EnabledRetainerCount} retainers · {multiRunner.EnabledListingCount} listings"
+            : multiRunner.StartBlockReason;
 
-        var currentCanStart =
-            !multiRunner.IsRunning &&
-            !autoRunner.IsRunning &&
-            !marketCheck.IsBusy &&
-            scanner.SellListVisible &&
-            scanner.MarketContainerLoaded &&
-            scanner.UiOrderMappingReady &&
-            scanner.Listings.Count > 0;
+        if (!retainersLoaded)
+            allStatus = "Open the Summoning Bell retainer list, then refresh.";
 
-        if (multiRunner.IsRunning)
+        DrawRunScope("All enabled retainers", allStatus, allCanStart, allRetainers: true);
+        if (!retainersLoaded)
         {
-            DrawStopButton(
-                multiRunner.DryRunMode ? "Stop Preview##stop_all" : "EMERGENCY STOP##stop_all",
-                multiRunner.RequestStop);
-
-            ImGui.SameLine();
-            ImGui.TextUnformatted(
-                $"{multiRunner.CurrentRetainerNumber}/{multiRunner.TotalRetainers} | " +
-                $"{multiRunner.CurrentRetainerName} | {FormatDuration(multiRunner.RunElapsed)}");
-            return;
-        }
-
-        if (autoRunner.IsRunning)
-        {
-            DrawStopButton(
-                autoRunner.DryRunMode ? "Stop Preview##stop_current" : "EMERGENCY STOP##stop_current",
-                autoRunner.RequestStop);
-
-            ImGui.SameLine();
-            ImGui.TextUnformatted(
-                $"{autoRunner.CurrentNumber}/{autoRunner.TotalItems} | " +
-                $"{autoRunner.CurrentItemName} | {FormatDuration(autoRunner.RunElapsed)}");
-            return;
-        }
-
-        if (multiRunner.AvailableRetainers.Count == 0)
-        {
-            ImGui.TextUnformatted("No retainers loaded yet.");
-            ImGui.TextDisabled("Open the Summoning Bell retainer list, then refresh.");
-
-            if (ImGui.Button("Refresh Retainers"))
+            if (ImGui.SmallButton("Refresh retainers##refresh_empty"))
                 multiRunner.RefreshRetainers();
-
-            return;
         }
 
-        var buttonWidth = Math.Max(
-            190f,
-            (ImGui.GetContentRegionAvail().X - 10f) * 0.5f);
-
-        var buttonSize = new Vector2(buttonWidth, 44f);
-
-        if (!allCanStart)
-            ImGui.BeginDisabled();
-
-        if (ImGui.Button("Preview Changes##preview_all", buttonSize))
-            multiRunner.Start(dryRun: true);
-
-        if (!allCanStart)
-            ImGui.EndDisabled();
-
-        ImGui.SameLine();
-
-        if (!allCanStart)
-            ImGui.BeginDisabled();
-
-        ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.16f, 0.48f, 0.34f, 1f));
-        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.20f, 0.60f, 0.42f, 1f));
-        ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.12f, 0.38f, 0.28f, 1f));
-
-        if (ImGui.Button("Apply Prices##apply_all", buttonSize))
-            multiRunner.Start(dryRun: false);
-
-        ImGui.PopStyleColor(3);
-
-        if (!allCanStart)
-            ImGui.EndDisabled();
-
-        ImGui.TextDisabled(
-            $"{multiRunner.EnabledRetainerCount} retainers | " +
-            $"{multiRunner.EnabledListingCount} listings");
-
-        ImGui.TextDisabled(
-            allCanStart
-                ? "Preview is safe and makes no changes."
-                : $"Not ready: {multiRunner.StartBlockReason}");
-
-        if (ImGui.SmallButton("Refresh retainers##refresh_all"))
-            multiRunner.RefreshRetainers();
-
-        if (currentCanStart &&
-            ImGui.CollapsingHeader("Current retainer only##current_retainer"))
-        {
-            ImGui.TextDisabled(
-                $"{scanner.ActiveRetainerName} | {scanner.Listings.Count} listings");
-
-            if (ImGui.Button("Preview Current Retainer##preview_current"))
-                autoRunner.Start(dryRun: true);
-
-            ImGui.SameLine();
-
-            DrawLiveButton(
-                "Apply Current Retainer##apply_current",
-                () => autoRunner.Start(dryRun: false));
-        }
+        ImGui.Spacing();
+        var currentBlockReason = GetCurrentRetainerBlockReason();
+        var currentTitle = scanner.SellListVisible && scanner.ActiveRetainerId != 0
+            ? $"Current retainer · {scanner.ActiveRetainerName}"
+            : "Current retainer";
+        DrawRunScope(
+            currentTitle,
+            currentBlockReason ?? $"Ready · {scanner.Listings.Count} listings",
+            currentBlockReason is null,
+            allRetainers: false);
     }
+
+    private string? GetCurrentRetainerBlockReason()
+    {
+        if (multiRunner.IsRunning || autoRunner.IsRunning || marketCheck.IsBusy)
+            return "Wait for the active pricing operation.";
+        if (!scanner.SellListVisible)
+            return "Open a retainer's sell list.";
+        if (!scanner.MarketContainerLoaded || !scanner.UiOrderMappingReady)
+            return "Waiting for the sell list to finish loading.";
+        if (scanner.Listings.Count == 0)
+            return "No listed items.";
+        if (multiRunner.AvailableRetainers.Count == 0)
+            return "Refresh the retainers from the Summoning Bell.";
+        return null;
+    }
+
+    private void DrawRunScope(string title, string status, bool canStart, bool allRetainers)
+    {
+        var availableWidth = ImGui.GetContentRegionAvail().X;
+        ImGui.TextWrapped(title);
+        if (ImGui.CalcTextSize(title).X + ImGui.GetStyle().ItemSpacing.X + ImGui.CalcTextSize(status).X <= availableWidth)
+            ImGui.SameLine();
+        ImGui.TextWrapped(status);
+
+        ImGui.PushID(allRetainers ? "all" : "current");
+        bool preview, apply;
+        try
+        {
+            (preview, apply) = RunActionButtons.Draw(canStart);
+        }
+        finally
+        {
+            ImGui.PopID();
+        }
+
+        if (!preview && !apply)
+            return;
+
+        if (allRetainers)
+            multiRunner.Start(dryRun: preview);
+        else
+            autoRunner.Start(dryRun: preview);
+    }
+
     private void DrawRetainerOverview()
     {
-        DrawSectionHeader("Retainers", "Enable/disable retainers here. The selection persists between reloads.");
+        ImGui.BeginDisabled(multiRunner.IsRunning || autoRunner.IsRunning);
+        if (ImGui.SmallButton("Refresh retainers##refresh_manage"))
+            multiRunner.RefreshRetainers();
+        ImGui.EndDisabled();
 
         if (multiRunner.AvailableRetainers.Count == 0)
         {
-            ImGui.TextDisabled("No retainers loaded yet. Open the Summoning Bell list and press Refresh retainers from bell.");
+            ImGui.TextDisabled("Open the Summoning Bell retainer list, then refresh.");
             return;
         }
 
@@ -324,12 +354,10 @@ public sealed class MainWindow : Window
         }
     }
 
-    private void DrawRunProgressAndCounters()
+    private bool DrawLatestRun()
     {
-        var preferMulti = PreferMultiRunAsLatest();
-
-        if (preferMulti &&
-            (multiRunner.TotalRetainers > 0 || multiRunner.Summaries.Count > 0))
+        if (PreferMultiRunAsLatest() &&
+            (multiRunner.IsRunning || multiRunner.TotalRetainers > 0 || multiRunner.Summaries.Count > 0))
         {
             var changes = multiRunner.DryRunMode
                 ? multiRunner.TotalWouldChange
@@ -348,11 +376,7 @@ public sealed class MainWindow : Window
                 multiRunner.TotalMissingListings +
                 multiRunner.TotalSkippedFailed;
 
-            DrawSectionHeader(
-                multiRunner.DryRunMode ? "Preview complete" : "Latest price update",
-                multiRunner.DryRunMode
-                    ? "Review the proposed changes below. Nothing has been edited yet."
-                    : "Results from the latest applied price update.");
+            DrawLatestRunHeading("All enabled retainers", multiRunner.IsRunning, multiRunner.DryRunMode);
 
             DrawSimpleRunSummary(
                 multiRunner.TotalListingsChecked,
@@ -362,11 +386,12 @@ public sealed class MainWindow : Window
                 problems,
                 multiRunner.DryRunMode);
 
-            ImGui.TextDisabled(multiRunner.Status);
-            return;
+            ImGui.TextWrapped(multiRunner.Status);
+            return DrawListingResults(multiRunner.PreviewResults, multiRunner.DryRunMode);
         }
 
-        if (autoRunner.TotalItems > 0 ||
+        if (autoRunner.IsRunning ||
+            autoRunner.TotalItems > 0 ||
             autoRunner.PreviewResults.Count > 0)
         {
             var changes = autoRunner.DryRunMode
@@ -386,11 +411,7 @@ public sealed class MainWindow : Window
                 autoRunner.MissingListingCount +
                 autoRunner.FailedSkippedCount;
 
-            DrawSectionHeader(
-                autoRunner.DryRunMode ? "Preview complete" : "Latest price update",
-                autoRunner.DryRunMode
-                    ? "Review the proposed changes below. Nothing has been edited yet."
-                    : "Results from the latest applied price update.");
+            DrawLatestRunHeading("Current retainer", autoRunner.IsRunning, autoRunner.DryRunMode);
 
             DrawSimpleRunSummary(
                 autoRunner.ProcessedItemsCount,
@@ -400,13 +421,14 @@ public sealed class MainWindow : Window
                 problems,
                 autoRunner.DryRunMode);
 
-            ImGui.TextDisabled(autoRunner.Status);
-            return;
+            ImGui.TextWrapped(autoRunner.Status);
+            return DrawListingResults(autoRunner.PreviewResults, autoRunner.DryRunMode);
         }
 
-        DrawSectionHeader(
-            "Latest result",
-            "No preview yet. Start with Preview Changes to see what the plugin wants to do.");
+        ImGui.Separator();
+        ImGui.TextUnformatted("Latest run");
+        ImGui.TextDisabled("Run a preview to review prices before applying changes.");
+        return false;
     }
 
     private static void DrawSimpleRunSummary(
@@ -420,14 +442,14 @@ public sealed class MainWindow : Window
         if (!ImGui.BeginTable(
                 "##SimpleRunSummary",
                 5,
-                ImGuiTableFlags.Borders | ImGuiTableFlags.SizingStretchSame))
+                ImGuiTableFlags.SizingStretchSame))
             return;
 
         ImGui.TableNextRow();
 
         DrawSimpleSummaryCell("Checked", checkedCount);
-        DrawSimpleSummaryCell(preview ? "Will change" : "Changed", changeCount);
-        DrawSimpleSummaryCell("Already good", alreadyGood);
+        DrawSimpleSummaryCell(preview ? "Would change" : "Changed", changeCount);
+        DrawSimpleSummaryCell("Already cheapest", alreadyGood);
         DrawSimpleSummaryCell("Protected", protectedCount);
         DrawSimpleSummaryCell("Problems", problems);
 
@@ -437,55 +459,44 @@ public sealed class MainWindow : Window
     private static void DrawSimpleSummaryCell(string label, int value)
     {
         ImGui.TableNextColumn();
-        ImGui.TextDisabled(label);
+        ImGui.TextWrapped(label);
         ImGui.TextUnformatted(value.ToString("N0"));
     }
 
-    private static void DrawCounterTable(IEnumerable<(string Label, int Value)> counters)
+    private static void DrawLatestRunHeading(string scope, bool running, bool preview)
     {
-        var data = counters.ToArray();
-        const int columns = 6;
-        if (!ImGui.BeginTable("##RunCounters", columns, ImGuiTableFlags.Borders | ImGuiTableFlags.SizingStretchSame))
-            return;
-
-        for (var i = 0; i < data.Length; i++)
-        {
-            if (i % columns == 0)
-                ImGui.TableNextRow();
-
-            ImGui.TableNextColumn();
-            ImGui.TextDisabled(data[i].Label);
-            ImGui.TextUnformatted(data[i].Value.ToString("N0"));
-        }
-
-        ImGui.EndTable();
+        ImGui.Separator();
+        var mode = preview ? "Preview" : "Apply Prices";
+        ImGui.TextWrapped($"{(running ? "Current run" : "Latest run")} · {mode} · {scope}");
     }
 
-    private void DrawLatestSuggestions()
+    private bool DrawListingResults(IReadOnlyList<DryRunPreviewResult> results, bool preview)
     {
-        var results = PreferMultiRunAsLatest()
-            ? multiRunner.PreviewResults
-            : autoRunner.PreviewResults;
-
-        DrawSectionHeader("Preview results", "Check the proposed prices below before applying them.");
-
         if (results.Count == 0)
         {
-            ImGui.TextDisabled("No preview results yet.");
-            return;
+            ImGui.TextDisabled("No listing decisions yet.");
+            return false;
         }
 
+        var firstGroup = true;
+        var tableVisible = false;
         foreach (var group in results.GroupBy(x => x.RetainerName))
         {
             var wouldChange = group.Count(x => x.WouldChange);
             var protectedCount = group.Count(x => x.MatchlistProtected || x.SafetyFloorProtected || x.MaxDropBlocked || x.OutlierBlocked || x.PriceRecoveryBlocked);
-            var label = $"{group.Key} - {group.Count()} checked | {wouldChange} would change | {protectedCount} protected##preview_{group.Key}";
-            if (!ImGui.CollapsingHeader(label, ImGuiTreeNodeFlags.DefaultOpen))
+            var changeDetail = preview ? $" · {wouldChange} would change" : string.Empty;
+            var label = $"{group.Key} · {group.Count()} checked{changeDetail} · {protectedCount} protected###preview_{group.Key}";
+            var expanded = ImGui.CollapsingHeader(label, firstGroup ? ImGuiTreeNodeFlags.DefaultOpen : ImGuiTreeNodeFlags.None);
+            firstGroup = false;
+            if (!expanded)
                 continue;
 
+            tableVisible = true;
             DrawSuggestionTable(group.ToArray(), group.Key);
             ImGui.Spacing();
         }
+
+        return tableVisible;
     }
 
     private static string BuildRetainerSummary(RetainerRunSummary summary, bool dryRun)
@@ -512,16 +523,16 @@ public sealed class MainWindow : Window
         return string.Join(" | ", parts);
     }
 
-    private void DrawLatestRunChanges()
+    private bool DrawLatestRunChanges()
     {
-        if (!ImGui.CollapsingHeader("Latest run changes"))
-            return;
+        if (!ImGui.CollapsingHeader("Run history###Latest run changes"))
+            return false;
 
-        ImGui.TextDisabled("Last 5 completed runs, grouped by retainer. Open this when you want the exact before -> after changes and why they happened.");
+        ImGui.TextDisabled("Last 5 completed runs, grouped by retainer.");
         if (configuration.RunHistory.Count == 0)
         {
             ImGui.TextDisabled("No completed run history yet.");
-            return;
+            return false;
         }
 
         for (var runIndex = 0; runIndex < configuration.RunHistory.Count; runIndex++)
@@ -535,7 +546,7 @@ public sealed class MainWindow : Window
             if (!ImGui.CollapsingHeader(runLabel, flags))
                 continue;
 
-            ImGui.TextDisabled($"Duration {FormatDuration(TimeSpan.FromMilliseconds(run.DurationMilliseconds))} | {(run.DryRun ? "would recover" : "recovered")} {run.PriceRecovered} | recovery blocked {run.PriceRecoveryBlocked} | outlier blocked {run.OutlierBlocked}");
+            ImGui.TextWrapped($"Duration {FormatDuration(TimeSpan.FromMilliseconds(run.DurationMilliseconds))} | {(run.DryRun ? "would recover" : "recovered")} {run.PriceRecovered} | recovery blocked {run.PriceRecoveryBlocked} | outlier blocked {run.OutlierBlocked}");
             foreach (var retainer in run.Retainers)
             {
                 var retainerLabel = $"{retainer.RetainerName} - {retainer.Changes.Count} recorded change(s)/decision(s)##history_retainer_{runIndex}_{retainer.RetainerName}";
@@ -551,6 +562,8 @@ public sealed class MainWindow : Window
                 DrawRunHistoryChangeTable(retainer.Changes, $"{runIndex}_{retainer.RetainerName}");
             }
         }
+
+        return true;
     }
 
     private static void DrawRunHistoryChangeTable(IReadOnlyList<RunChangeRecord> changes, string id)
@@ -680,40 +693,12 @@ public sealed class MainWindow : Window
         return "Keep current price";
     }
 
-    private void DrawCurrentListingsCompact()
-    {
-        if (!ImGui.BeginTable("##CurrentListingsCompact", 4,
-                ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.Resizable,
-                new Vector2(0, Math.Min(260f, 46f + (scanner.Listings.Count * 25f)))))
-            return;
-
-        ImGui.TableSetupScrollFreeze(0, 1);
-        ImGui.TableSetupColumn("Item", ImGuiTableColumnFlags.WidthStretch);
-        ImGui.TableSetupColumn("Current", ImGuiTableColumnFlags.WidthFixed, 90);
-        ImGui.TableSetupColumn("Rule", ImGuiTableColumnFlags.WidthStretch);
-        ImGui.TableSetupColumn("Status", ImGuiTableColumnFlags.WidthFixed, 90);
-        ImGui.TableHeadersRow();
-
-        foreach (var listing in scanner.Listings.OrderBy(x => x.UiRow))
-        {
-            var resolved = configuration.ResolveItemPricing(listing.ItemId, listing.IsHq);
-            ImGui.TableNextRow();
-            ImGui.TableNextColumn(); ImGui.TextUnformatted($"{listing.ItemName}{(listing.IsHq ? " HQ" : string.Empty)}");
-            ImGui.TableNextColumn(); ImGui.TextUnformatted($"{listing.UnitPrice:N0}");
-            ImGui.TableNextColumn(); ImGui.TextWrapped(resolved.Ignore ? "IGNORE" : resolved.HasItemRule ? resolved.RuleSummary : resolved.PricingModeLabel);
-            ImGui.TableNextColumn(); ImGui.TextDisabled(resolved.HasItemRule ? "custom" : "global");
-        }
-
-        ImGui.EndTable();
-    }
-
     private void DrawItemRulesTab()
     {
-        DrawSectionHeader("Items on the open retainer", "Add special behavior only where you need it. HQ and NQ can have separate rules.");
-        DrawCurrentRetainerRuleTable();
-        ImGui.Spacing();
-        DrawSectionHeader("Custom item rules", "Items without a custom rule simply use your normal Settings.");
+        ImGui.TextUnformatted($"Saved rules · {configuration.ItemRules.Count}");
         DrawConfiguredRulesEditor();
+        ImGui.Separator();
+        DrawCurrentRetainerRuleTable();
     }
 
     private void DrawCurrentRetainerRuleTable()
@@ -733,17 +718,16 @@ public sealed class MainWindow : Window
             return;
         }
 
-        ImGui.TextDisabled($"{scanner.ActiveRetainerName} | {currentItems.Length} unique item/quality entries");
+        ImGui.TextWrapped($"Listings on {scanner.ActiveRetainerName} · {currentItems.Length} item and quality entries");
 
-        if (ImGui.BeginTable("##CurrentRuleItems", 5,
+        if (ImGui.BeginTable("##CurrentRuleItems", 4,
                 ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.Resizable,
                 new Vector2(0, Math.Min(310f, 46f + (currentItems.Length * 28f)))))
         {
             ImGui.TableSetupScrollFreeze(0, 1);
             ImGui.TableSetupColumn("Item", ImGuiTableColumnFlags.WidthStretch, 2f);
             ImGui.TableSetupColumn("Current", ImGuiTableColumnFlags.WidthFixed, 90);
-            ImGui.TableSetupColumn("Pricing behavior", ImGuiTableColumnFlags.WidthStretch, 2f);
-            ImGui.TableSetupColumn("Uses", ImGuiTableColumnFlags.WidthFixed, 95);
+            ImGui.TableSetupColumn("Rule", ImGuiTableColumnFlags.WidthStretch, 2f);
             ImGui.TableSetupColumn("Action", ImGuiTableColumnFlags.WidthFixed, 105);
             ImGui.TableHeadersRow();
 
@@ -754,39 +738,32 @@ public sealed class MainWindow : Window
 
                 ImGui.TableNextRow();
                 ImGui.TableNextColumn();
-                ImGui.TextUnformatted($"{listing.ItemName}{(listing.IsHq ? " HQ" : string.Empty)}");
+                ImGui.TextWrapped($"{listing.ItemName} {(listing.IsHq ? "HQ" : "NQ")}");
                 ImGui.TextDisabled($"Item #{listing.ItemId}");
 
                 ImGui.TableNextColumn();
                 ImGui.TextUnformatted($"{listing.UnitPrice:N0}");
 
                 ImGui.TableNextColumn();
-                ImGui.TextWrapped(resolved.Ignore ? "IGNORE" : resolved.HasItemRule ? resolved.RuleSummary : resolved.PricingModeLabel);
+                ImGui.TextUnformatted(existing is null ? "Uses Settings" : existing.Ignore ? "Ignore" : "Custom");
+                if (!resolved.Ignore)
+                    ImGui.TextWrapped(resolved.HasItemRule ? resolved.RuleSummary : resolved.PricingModeLabel);
 
                 ImGui.TableNextColumn();
-                ImGui.TextUnformatted(existing is null ? "Global" : existing.Ignore ? "Do not touch" : "Custom");
-
-                ImGui.TableNextColumn();
-                if (editingLocked)
-                    ImGui.BeginDisabled();
-                if (existing is null)
+                ImGui.PushID($"listing_rule_{listing.ItemId}_{listing.IsHq}");
+                ImGui.BeginDisabled(editingLocked);
+                if (ImGui.SmallButton(existing is null ? "Customize" : "Edit rule"))
                 {
-                    if (ImGui.SmallButton($"Customize##add_rule_{listing.ItemId}_{listing.IsHq}"))
+                    if (existing is null)
                         configuration.GetOrCreateItemRule(listing.ItemId, listing.IsHq, listing.ItemName);
+                    ruleToOpen = (listing.ItemId, listing.IsHq);
                 }
-                else
-                {
-                    ImGui.TextDisabled("configured below");
-                }
-                if (editingLocked)
-                    ImGui.EndDisabled();
+                ImGui.EndDisabled();
+                ImGui.PopID();
             }
 
             ImGui.EndTable();
         }
-
-        if (editingLocked)
-            ImGui.TextDisabled("Rule editing is locked while a pricing operation is active.");
     }
 
     private void DrawConfiguredRulesEditor()
@@ -807,11 +784,20 @@ public sealed class MainWindow : Window
         {
             var resolved = configuration.ResolveItemPricing(rule.ItemId, rule.IsHq);
             var state = rule.Ignore ? "Do not touch" : resolved.RuleSummary;
-            var treeLabel = $"{rule.ItemName}{(rule.IsHq ? " HQ" : string.Empty)} - {state}##item_rule_{rule.ItemId}_{rule.IsHq}";
+            var treeLabel = $"{rule.ItemName} {(rule.IsHq ? "HQ" : "NQ")} · {state}###item_rule_{rule.ItemId}_{rule.IsHq}";
+            var openRequested = ruleToOpen == (rule.ItemId, rule.IsHq);
+            if (openRequested)
+            {
+                ImGui.SetNextItemOpen(true, ImGuiCond.Always);
+                ruleToOpen = null;
+            }
+
             if (!ImGui.CollapsingHeader(treeLabel))
                 continue;
+            if (openRequested)
+                ImGui.SetScrollHereY(0f);
 
-            ImGui.TextDisabled("Only enabled overrides below replace the global setting for this exact item + quality.");
+            ImGui.TextWrapped("Enabled overrides apply to this item and quality. Other values use Settings.");
 
             var ignore = rule.Ignore;
             if (ImGui.Checkbox($"Do not touch this item##ignore_{rule.ItemId}_{rule.IsHq}", ref ignore))
@@ -927,41 +913,36 @@ public sealed class MainWindow : Window
 
     private void DrawPricingAndMatchlistTab()
     {
-        DrawSectionHeader(
-            "Pricing",
-            "These defaults apply to every item unless an Item Rule overrides them.");
-
         DrawPricingPanel();
 
-        ImGui.Spacing();
-
-        DrawSectionHeader(
-            "Protected sellers",
-            "Add friends or FC members here if you do not want the plugin to undercut them.");
-
-        DrawMatchlistPanel();
-
-        ImGui.Spacing();
-        ImGui.Separator();
+        if (ImGui.CollapsingHeader(
+                $"Protected sellers · {configuration.MatchlistedRetainerNames.Count}###protected_sellers"))
+            DrawMatchlistPanel();
 
         if (ImGui.CollapsingHeader("Advanced diagnostics"))
-        {
-            ImGui.TextDisabled(
-                "Only needed when troubleshooting. Normal users can leave this closed.");
-
             DrawDiagnosticsTab();
+
+        var autoFit = configuration.AutoFitDashboard;
+        if (ImGui.Checkbox("Automatically fit dashboard", ref autoFit))
+        {
+            configuration.AutoFitDashboard = autoFit;
+            resizeStartSize = null;
+            configuration.Save();
         }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Resizing the dashboard manually turns auto-fit off.");
     }
+
     private void DrawPricingPanel()
     {
         var editingLocked = multiRunner.IsRunning || autoRunner.IsRunning || marketCheck.IsBusy;
         if (editingLocked)
             ImGui.BeginDisabled();
 
-        if (ImGui.CollapsingHeader("How should I undercut?", ImGuiTreeNodeFlags.DefaultOpen))
+        if (ImGui.CollapsingHeader($"Pricing defaults · {BuildHumanPricingSummary()}###pricing_defaults", ImGuiTreeNodeFlags.DefaultOpen))
         {
             ImGui.TextUnformatted("Undercut style");
-            ImGui.TextDisabled("Fixed gil subtracts a set amount. Percentage subtracts a percentage of the competitor price.");
+            ImGui.TextWrapped("Fixed gil subtracts a set amount. Percentage uses the competitor's price.");
             if (ImGui.Button("Fixed gil##pricing_fixed"))
             {
                 configuration.PricingMode = UndercutPricingMode.FixedAmount;
@@ -1023,7 +1004,7 @@ public sealed class MainWindow : Window
                     configuration.Save();
                 }
             }
-            ImGui.TextDisabled(configuration.MinimumPriceEnabled
+            ImGui.TextWrapped(configuration.MinimumPriceEnabled
                 ? $"A suggested price below {configuration.MinimumPriceGil:N0} is stopped at the minimum instead. This never raises an already-lower listing."
                 : "Off: normal pricing may go as low as the market requires.");
 
@@ -1045,7 +1026,7 @@ public sealed class MainWindow : Window
                     configuration.Save();
                 }
             }
-            ImGui.TextDisabled(configuration.MaxDropProtectionEnabled
+            ImGui.TextWrapped(configuration.MaxDropProtectionEnabled
                 ? $"If one run would lower your listing by more than {configuration.MaxDropPercent}%, the plugin leaves it unchanged."
                 : "Off: there is no percentage limit on a downward change.");
 
@@ -1067,13 +1048,13 @@ public sealed class MainWindow : Window
                     configuration.Save();
                 }
             }
-            ImGui.TextDisabled(configuration.OutlierProtectionEnabled
+            ImGui.TextWrapped(configuration.OutlierProtectionEnabled
                 ? $"If one seller is alone at the cheapest price and is {configuration.OutlierGapPercent}%+ below the next price tier, the plugin treats it as suspicious and does not chase it."
                 : "Off: the cheapest eligible listing is trusted normally.");
         }
 
         ImGui.Spacing();
-        if (ImGui.CollapsingHeader("Raise prices when there is room", ImGuiTreeNodeFlags.DefaultOpen))
+        if (ImGui.CollapsingHeader($"Price Recovery · {(configuration.PriceRecoveryEnabled ? "On" : "Off")}###price_recovery"))
         {
             var recoveryEnabled = configuration.PriceRecoveryEnabled;
             if (ImGui.Checkbox("Raise my price when I am safely the cheapest##global_price_recovery", ref recoveryEnabled))
@@ -1081,7 +1062,7 @@ public sealed class MainWindow : Window
                 configuration.PriceRecoveryEnabled = recoveryEnabled;
                 configuration.Save();
             }
-            ImGui.TextDisabled("Example: you are 10,000 and the next seller is 15,000 -> the plugin can move you toward 14,999 while keeping you cheapest.");
+            ImGui.TextWrapped("With your listing at 10,000 gil and the next seller at 15,000 gil, Recovery can raise your price toward 14,999 gil.");
 
             if (configuration.PriceRecoveryEnabled)
             {
@@ -1109,7 +1090,7 @@ public sealed class MainWindow : Window
                         configuration.PriceRecoveryMinimumGapGil = Math.Clamp(recoveryGap, 1, 999_999_999);
                         configuration.Save();
                     }
-                    ImGui.TextDisabled($"Recovery only starts when the next seller is at least {configuration.PriceRecoveryMinimumGapGil:N0} gil higher than you.");
+                    ImGui.TextWrapped($"Recovery only starts when the next seller is at least {configuration.PriceRecoveryMinimumGapGil:N0} gil higher than you.");
                 }
                 else
                 {
@@ -1120,7 +1101,7 @@ public sealed class MainWindow : Window
                         configuration.PriceRecoveryMinimumGapPercent = Math.Clamp(recoveryGapPercent, 1, 99);
                         configuration.Save();
                     }
-                    ImGui.TextDisabled($"Recovery only starts when the next seller is at least {configuration.PriceRecoveryMinimumGapPercent}% higher than you.");
+                    ImGui.TextWrapped($"Recovery only starts when the next seller is at least {configuration.PriceRecoveryMinimumGapPercent}% higher than you.");
                 }
 
                 ImGui.Spacing();
@@ -1140,7 +1121,7 @@ public sealed class MainWindow : Window
                         configuration.PriceRecoveryMaxRaisePercent = Math.Clamp(maxRaise, 1, 999);
                         configuration.Save();
                     }
-                    ImGui.TextDisabled($"A recovery larger than {configuration.PriceRecoveryMaxRaisePercent}% in one run is blocked instead of applied.");
+                    ImGui.TextWrapped($"A recovery larger than {configuration.PriceRecoveryMaxRaisePercent}% in one run is blocked instead of applied.");
                 }
                 else
                 {
@@ -1148,9 +1129,6 @@ public sealed class MainWindow : Window
                 }
             }
         }
-
-        ImGui.Spacing();
-        ImGui.TextDisabled("Tip: after changing any pricing option, run Preview first. Preview uses the exact same pricing logic without writing a price.");
 
         if (editingLocked)
         {
@@ -1161,8 +1139,8 @@ public sealed class MainWindow : Window
 
     private void DrawMatchlistPanel()
     {
-        ImGui.TextDisabled("Use this for friends / FC members you do not want to undercut. If one of them is at the cheapest eligible price, the plugin matches that price instead.");
-        ImGui.TextDisabled($"{configuration.MatchlistedRetainerNames.Count} protected retainer name(s). Names are matched case-insensitively but otherwise exactly.");
+        ImGui.TextWrapped("If a protected seller is at the cheapest eligible price, RU matches that price.");
+        ImGui.TextWrapped("Retainer names are matched exactly, ignoring case.");
 
         var editingLocked = multiRunner.IsRunning || autoRunner.IsRunning || marketCheck.IsBusy;
         if (editingLocked)
@@ -1235,12 +1213,6 @@ public sealed class MainWindow : Window
 
     private void DrawDiagnosticsTab()
     {
-        ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(0.95f, 0.72f, 0.28f, 1f));
-        ImGui.TextUnformatted("Developer diagnostics");
-        ImGui.PopStyleColor();
-        ImGui.TextDisabled("Nothing on this tab is required for normal use. Keep it collapsed unless we are debugging a problem.");
-        ImGui.Separator();
-
         if (ImGui.CollapsingHeader("Current item pipeline"))
         {
             ImGui.TextDisabled("Detailed state for the currently processed listing.");
@@ -1393,30 +1365,11 @@ public sealed class MainWindow : Window
         return multiRunner.TotalRetainers > 0 || multiRunner.Summaries.Count > 0;
     }
 
-    private static void DrawSectionHeader(string title, string subtitle)
-    {
-        ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(0.40f, 0.88f, 0.68f, 1f));
-        ImGui.TextUnformatted(title);
-        ImGui.PopStyleColor();
-        ImGui.TextDisabled(subtitle);
-        ImGui.Separator();
-    }
-
     private string BuildHumanPricingSummary()
     {
         return configuration.PricingMode == UndercutPricingMode.FixedAmount
             ? $"Undercut by {configuration.FixedUndercutAmount:N0} gil"
             : $"Undercut by {configuration.PercentageUndercut}%";
-    }
-
-    private string BuildHumanSafetySummary()
-    {
-        var parts = new List<string>();
-        if (configuration.MinimumPriceEnabled) parts.Add($"minimum {configuration.MinimumPriceGil:N0}");
-        if (configuration.MaxDropProtectionEnabled) parts.Add($"drop limit {configuration.MaxDropPercent}%");
-        if (configuration.OutlierProtectionEnabled) parts.Add("cheap-listing guard on");
-        if (configuration.PriceRecoveryEnabled) parts.Add("safe raises on");
-        return parts.Count == 0 ? "Standard pricing" : string.Join(" | ", parts);
     }
 
     private static string BuildHumanItemRuleSummary(ResolvedItemPricingSettings settings)
@@ -1430,26 +1383,6 @@ public sealed class MainWindow : Window
         var floor = settings.MinimumPriceEnabled ? $"minimum {settings.MinimumPriceGil:N0} gil" : "no minimum price";
         var drop = settings.MaxDropProtectionEnabled ? $"maximum {settings.MaxDropPercent}% one-run drop" : "no one-run drop limit";
         return $"{pricing} | {floor} | {drop}";
-    }
-
-    private static void DrawLiveButton(string label, Action onClick)
-    {
-        ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.16f, 0.48f, 0.34f, 1f));
-        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.20f, 0.60f, 0.42f, 1f));
-        ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.12f, 0.38f, 0.28f, 1f));
-        if (ImGui.Button(label))
-            onClick();
-        ImGui.PopStyleColor(3);
-    }
-
-    private static void DrawStopButton(string label, Action onClick)
-    {
-        ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.58f, 0.18f, 0.18f, 1f));
-        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.72f, 0.22f, 0.22f, 1f));
-        ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.46f, 0.13f, 0.13f, 1f));
-        if (ImGui.Button(label))
-            onClick();
-        ImGui.PopStyleColor(3);
     }
 
     private static string FormatDuration(TimeSpan duration)

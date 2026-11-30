@@ -1,3 +1,11 @@
+## 0.2.0.0 - dashboard and overlay modernization
+
+- Gives the dashboard separate **Run Preview** and **Apply Prices** controls for the current retainer and all enabled retainers, with progress and stop controls visible across tabs.
+- Groups the latest results and run history on Home, puts saved HQ/NQ item rules first, and organizes pricing, safeguards, Price Recovery, and protected sellers in Settings.
+- Fits the dashboard to its current contents and remembers manual sizing. **Automatically fit dashboard** in Settings restores automatic fitting.
+- Follows the active Dalamud theme in both interfaces. The quick-run overlay uses matching action buttons and stays attached to the native retainer windows, including Adjust Price.
+- Packages the canonical installer icon URL and retains the existing repricing, market-data, confirmation, and safety behavior.
+
 ## 0.1.3 - simplified interface and responsive retainer controls
 
 - Redesigns the main window around the simpler Preview -> Review -> Apply workflow.

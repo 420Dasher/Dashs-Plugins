@@ -8,8 +8,8 @@ namespace RetainerUndercut.Windows;
 
 /// <summary>
 /// Compact run controls attached to the native retainer windows.
-/// - RetainerSellList: current-retainer Dry Run / Live Run.
-/// - RetainerList: all-enabled-retainers Dry Run / Live Run.
+/// - RetainerSellList and its Adjust Price dialog: current-retainer controls.
+/// - RetainerList: all-enabled-retainer controls.
 ///
 /// This remains an ImGui companion rather than a native-node injection so a game UI update cannot
 /// leave persistent custom nodes behind or break the retainer addon layout.
@@ -134,12 +134,6 @@ internal sealed class RetainerQuickRunOverlay
         ImGui.SetNextWindowPos(position, ImGuiCond.Always);
         ImGui.SetNextWindowSize(new Vector2(WindowWidth, 0f), ImGuiCond.Always);
 
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(9f, 7f));
-        ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, 4f);
-        ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(6f, 5f));
-        ImGui.PushStyleColor(ImGuiCol.WindowBg, new Vector4(0.055f, 0.065f, 0.075f, 0.96f));
-        ImGui.PushStyleColor(ImGuiCol.Border, new Vector4(0.25f, 0.55f, 0.42f, 0.75f));
-
         const ImGuiWindowFlags flags =
             ImGuiWindowFlags.NoTitleBar |
             ImGuiWindowFlags.NoResize |
@@ -152,12 +146,16 @@ internal sealed class RetainerQuickRunOverlay
             ImGuiWindowFlags.NoFocusOnAppearing;
 
         var open = true;
-        if (ImGui.Begin("##RetainerUndercutQuickRun", ref open, flags))
-            DrawContents(surface);
-
-        ImGui.End();
-        ImGui.PopStyleColor(2);
-        ImGui.PopStyleVar(3);
+        var visible = ImGui.Begin("##RetainerUndercutQuickRun", ref open, flags);
+        try
+        {
+            if (visible)
+                DrawContents(surface);
+        }
+        finally
+        {
+            ImGui.End();
+        }
     }
 
     private static unsafe Vector2 ResolvePosition(AtkUnitBase* addon, float addonWidth, float addonHeight)
@@ -176,78 +174,76 @@ internal sealed class RetainerQuickRunOverlay
 
     private void DrawContents(QuickRunSurface surface)
     {
-        ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(0.40f, 0.88f, 0.68f, 1f));
-        ImGui.TextUnformatted(surface == QuickRunSurface.AllRetainers
-            ? "Retainer Undercut — All retainers"
-            : "Retainer Undercut — Current retainer");
-        ImGui.PopStyleColor();
+        var controlScope = multiRunner.IsRunning
+            ? QuickRunSurface.AllRetainers
+            : autoRunner.IsRunning ? QuickRunSurface.CurrentRetainer : surface;
 
-        if (multiRunner.IsRunning)
+        // Keep a press in one scope from completing on the other after an addon transition.
+        ImGui.PushID((int)controlScope);
+        try
         {
-            DrawStopButton(
-                multiRunner.DryRunMode ? "Stop Preview##quick_stop_all" : "EMERGENCY STOP##quick_stop_all",
-                multiRunner.RequestStop);
-            ImGui.SameLine();
-            ImGui.TextDisabled($"{multiRunner.CurrentRetainerNumber}/{multiRunner.TotalRetainers} • {multiRunner.CurrentRetainerName}");
-            return;
-        }
+            DrawHeading(controlScope);
+            if (multiRunner.IsRunning)
+            {
+                if (DrawStopAndProgress(
+                        multiRunner.DryRunMode,
+                        $"{multiRunner.CurrentRetainerNumber}/{multiRunner.TotalRetainers} · {multiRunner.CurrentRetainerName}"))
+                    multiRunner.RequestStop();
+                return;
+            }
 
-        if (autoRunner.IsRunning)
+            if (autoRunner.IsRunning)
+            {
+                if (DrawStopAndProgress(
+                        autoRunner.DryRunMode,
+                        $"{autoRunner.CurrentNumber}/{autoRunner.TotalItems} · {autoRunner.RetainerName}"))
+                    autoRunner.RequestStop();
+                return;
+            }
+
+            if (controlScope == QuickRunSurface.AllRetainers)
+                DrawAllRetainerControls();
+            else
+                DrawCurrentRetainerControls();
+        }
+        finally
         {
-            DrawStopButton(
-                autoRunner.DryRunMode ? "Stop Preview##quick_stop_current" : "EMERGENCY STOP##quick_stop_current",
-                autoRunner.RequestStop);
-            ImGui.SameLine();
-            ImGui.TextDisabled($"{autoRunner.CurrentNumber}/{autoRunner.TotalItems}");
-            return;
+            ImGui.PopID();
         }
+    }
 
-        if (surface == QuickRunSurface.AllRetainers)
-        {
-            DrawAllRetainerControls();
-            return;
-        }
-
-        DrawCurrentRetainerControls();
+    private static void DrawHeading(QuickRunSurface surface)
+    {
+        ImGui.TextWrapped(surface == QuickRunSurface.AllRetainers
+            ? "Retainer Undercut · All retainers"
+            : "Retainer Undercut · Current retainer");
     }
 
     private void DrawCurrentRetainerControls()
     {
         var canStart = CanStartCurrentRetainer();
-        if (!canStart)
-            ImGui.BeginDisabled();
-
-        if (ImGui.Button("Preview##quick_preview_current", new Vector2(137f, 0f)))
+        var (preview, apply) = RunActionButtons.Draw(canStart, fillWidth: true);
+        if (preview)
             autoRunner.Start(dryRun: true);
+        else if (apply)
+            autoRunner.Start(dryRun: false);
 
-        ImGui.SameLine();
-        DrawLiveButton("Apply Prices##quick_live_current", new Vector2(137f, 0f), () => autoRunner.Start(dryRun: false));
-
-        if (!canStart)
-            ImGui.EndDisabled();
-
-        ImGui.TextDisabled(canStart
-            ? $"{scanner.ActiveRetainerName} • {scanner.Listings.Count} listing(s)"
+        DrawStatus(canStart
+            ? $"{scanner.ActiveRetainerName} · {scanner.Listings.Count} listings"
             : CurrentBlockReason());
     }
 
     private void DrawAllRetainerControls()
     {
         var canStart = multiRunner.CanStartAll;
-        if (!canStart)
-            ImGui.BeginDisabled();
-
-        if (ImGui.Button("Preview##quick_preview_all", new Vector2(137f, 0f)))
+        var (preview, apply) = RunActionButtons.Draw(canStart, fillWidth: true);
+        if (preview)
             multiRunner.Start(dryRun: true);
+        else if (apply)
+            multiRunner.Start(dryRun: false);
 
-        ImGui.SameLine();
-        DrawLiveButton("Apply Prices##quick_live_all", new Vector2(137f, 0f), () => multiRunner.Start(dryRun: false));
-
-        if (!canStart)
-            ImGui.EndDisabled();
-
-        ImGui.TextDisabled(canStart
-            ? $"{multiRunner.EnabledRetainerCount} enabled • {multiRunner.EnabledListingCount} listing(s)"
+        DrawStatus(canStart
+            ? $"{multiRunner.EnabledRetainerCount} enabled · {multiRunner.EnabledListingCount} listings"
             : multiRunner.StartBlockReason);
     }
 
@@ -273,23 +269,31 @@ internal sealed class RetainerQuickRunOverlay
         return "Current retainer is not ready yet.";
     }
 
-    private static void DrawLiveButton(string label, Vector2 size, Action onClick)
+    private static bool DrawStopAndProgress(bool dryRun, string progress)
     {
-        ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.16f, 0.48f, 0.34f, 1f));
-        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.20f, 0.60f, 0.42f, 1f));
-        ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.12f, 0.38f, 0.28f, 1f));
-        if (ImGui.Button(label, size))
-            onClick();
-        ImGui.PopStyleColor(3);
+        var label = dryRun ? "Stop Preview" : "EMERGENCY STOP";
+        var style = ImGui.GetStyle();
+        var inline = ImGui.CalcTextSize(label).X + 2f * style.FramePadding.X +
+            style.ItemSpacing.X + ImGui.CalcTextSize(progress).X <= ImGui.GetContentRegionAvail().X;
+
+        var stop = ImGui.Button(label);
+        if (inline)
+            ImGui.SameLine();
+
+        DrawStatus(progress);
+        return stop;
     }
 
-    private static void DrawStopButton(string label, Action onClick)
+    private static void DrawStatus(string text)
     {
-        ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.58f, 0.18f, 0.18f, 1f));
-        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.72f, 0.22f, 0.22f, 1f));
-        ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.46f, 0.13f, 0.13f, 1f));
-        if (ImGui.Button(label))
-            onClick();
-        ImGui.PopStyleColor(3);
+        ImGui.PushTextWrapPos(0f);
+        try
+        {
+            ImGui.TextDisabled(text);
+        }
+        finally
+        {
+            ImGui.PopTextWrapPos();
+        }
     }
 }

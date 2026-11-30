@@ -33,7 +33,7 @@
     "Author": "Dash + AI",
     "Name": "Retainer Undercut",
     "InternalName": "RetainerUndercut",
-    "AssemblyVersion": "0.1.3.0",
+    "AssemblyVersion": "0.2.0.0",
     "Description": "Preview and apply retainer market repricing with strict HQ/NQ separation, multi-retainer runs, Matchlist protection, per-item rules, safety guards, Price Recovery, and run history.",
     "ApplicableVersion": "any",
     "Tags": [
@@ -48,7 +48,7 @@
     "CanUnloadAsync": false,
     "LoadPriority": 0,
     "Punchline": "Fast, safe retainer repricing with preview-first automation.",
-    "Changelog": "Retainer Undercut 0.1.3 introduces a simplified Preview, Review, and Apply interface, clearer end-user wording, and responsive quick controls that follow the Adjust Price dialog on smaller resolutions.",
+    "Changelog": "Modernizes the dashboard with clearer run scopes, automatic fitting, and organized results, item rules and settings. The quick-run overlay and dashboard follow the active Dalamud theme. Includes the canonical installer icon URL and preserves existing repricing safeguards.",
     "AcceptsFeedback": false,
     "DownloadLinkInstall": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/main/plugins/RetainerUndercut/latest.zip",
     "IsHide": false,
@@ -58,7 +58,7 @@
     "TestingAssemblyVersion": "0.2.0.0",
     "TestingDalamudApiLevel": 15,
     "TestingChangelog": "Modernizes the dashboard with clearer run scopes, automatic fitting, and organized results, item rules and settings. The quick-run overlay and dashboard follow the active Dalamud theme. Includes the canonical installer icon URL and preserves existing repricing safeguards.",
-    "LastUpdate": 1796049863
+    "LastUpdate": 1796050301
   },
   {
     "Author": "Dash + AI",

@@ -82,7 +82,7 @@ public sealed class Plugin : IDalamudPlugin
         PluginInterface.UiBuilder.OpenMainUi += ToggleMainUi;
         PluginInterface.UiBuilder.OpenConfigUi += ToggleMainUi;
 
-        Log.Information("Retainer Undercut v0.1.3 loaded.");
+        Log.Information($"Retainer Undercut v{typeof(Plugin).Assembly.GetName().Version} loaded.");
     }
 
     public void Dispose()
