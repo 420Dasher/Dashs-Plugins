@@ -2,11 +2,12 @@
 
 Custom Dalamud plugin repository maintained by 420Dasher.
 
-Active plugins:
+Active stable plugins:
 - SpotifyTrackHonorific
 - RetainerUndercut
 - QuickSynthSpam
 - AethernetAssist
+- DashsMarketBoardFork
 
 Stable releases use the main branch. Development releases use Dalamud's native testing-version option.
 
