@@ -19,6 +19,9 @@ public sealed class MainWindow : Window
     private string matchlistInput = string.Empty;
     private string matchlistFeedback = string.Empty;
     private (uint ItemId, bool IsHq)? ruleToOpen;
+    private Vector2? lastFittedSize;
+    private Vector2 lastFitDisplaySize;
+    private float lastFitFontSize;
 
     public MainWindow(
         RetainerListingScanner scanner,
@@ -34,7 +37,7 @@ public sealed class MainWindow : Window
         this.multiRunner = multiRunner;
         this.configuration = configuration;
 
-        Size = new Vector2(760, 580);
+        Size = new Vector2(480, 240);
         SizeCondition = ImGuiCond.FirstUseEver;
     }
 
@@ -42,28 +45,74 @@ public sealed class MainWindow : Window
     {
         DrawActiveRun();
 
+        var wideLayout = false;
         if (ImGui.BeginTabBar("##RetainerUndercutMainTabs"))
         {
             if (ImGui.BeginTabItem("Home"))
             {
-                DrawRunAndPreviewTab();
+                wideLayout = DrawRunAndPreviewTab();
                 ImGui.EndTabItem();
             }
 
             if (ImGui.BeginTabItem($"Item Rules ({configuration.ItemRules.Count})###ItemRulesTab"))
             {
+                wideLayout = true;
                 DrawItemRulesTab();
                 ImGui.EndTabItem();
             }
 
             if (ImGui.BeginTabItem("Settings"))
             {
+                wideLayout = true;
                 DrawPricingAndMatchlistTab();
                 ImGui.EndTabItem();
             }
 
             ImGui.EndTabBar();
         }
+
+        FitDashboard(wideLayout);
+    }
+
+    private void FitDashboard(bool wideLayout)
+    {
+        if (!configuration.AutoFitDashboard || ImGui.IsWindowDocked())
+        {
+            lastFittedSize = null;
+            return;
+        }
+
+        var size = ImGui.GetWindowSize();
+        var display = ImGui.GetIO().DisplaySize;
+        var fontSize = ImGui.GetFontSize();
+
+        // The outer window has only been sized by ImGui since our last draw.
+        // Honor a resize from its native grip and keep ImGui's saved dimensions.
+        if (lastFittedSize is { } previous &&
+            !ImGui.IsWindowAppearing() &&
+            display == lastFitDisplaySize &&
+            fontSize == lastFitFontSize &&
+            Vector2.DistanceSquared(size, previous) > 1f)
+        {
+            configuration.AutoFitDashboard = false;
+            configuration.Save();
+            lastFittedSize = null;
+            return;
+        }
+
+        var padding = ImGui.GetStyle().WindowPadding;
+        var preferredWidth = (wideLayout ? 680f : 480f) * (fontSize / 14f);
+        var contentHeight = ImGui.GetCursorPosY() + padding.Y;
+        var target = new Vector2(
+            MathF.Min(MathF.Ceiling(preferredWidth), MathF.Max(1f, display.X - 24f)),
+            MathF.Min(MathF.Ceiling(contentHeight), MathF.Max(1f, display.Y - 48f)));
+
+        if (Vector2.DistanceSquared(size, target) > 1f)
+            ImGui.SetWindowSize(target, ImGuiCond.Always);
+
+        lastFittedSize = ImGui.GetWindowSize();
+        lastFitDisplaySize = display;
+        lastFitFontSize = fontSize;
     }
 
     private void DrawActiveRun()
@@ -103,22 +152,23 @@ public sealed class MainWindow : Window
         ImGui.Separator();
     }
 
-    private void DrawRunAndPreviewTab()
+    private bool DrawRunAndPreviewTab()
     {
         if (!multiRunner.IsRunning && !autoRunner.IsRunning)
             DrawRunControls();
 
         ImGui.Spacing();
-        DrawLatestRun();
+        var wideLayout = DrawLatestRun();
 
         ImGui.Spacing();
         if (ImGui.CollapsingHeader(
                 $"Manage retainers · {multiRunner.EnabledRetainerCount}/{multiRunner.AvailableRetainers.Count} enabled###manage_retainers"))
         {
+            wideLayout = true;
             DrawRetainerOverview();
         }
 
-        DrawLatestRunChanges();
+        return DrawLatestRunChanges() || wideLayout;
     }
 
     private void DrawRunControls()
@@ -135,7 +185,6 @@ public sealed class MainWindow : Window
         DrawRunScope("All enabled retainers", allStatus, allCanStart, allRetainers: true);
         if (!retainersLoaded)
         {
-            ImGui.SameLine();
             if (ImGui.SmallButton("Refresh retainers##refresh_empty"))
                 multiRunner.RefreshRetainers();
         }
@@ -177,11 +226,17 @@ public sealed class MainWindow : Window
 
         ImGui.PushID(allRetainers ? "all" : "current");
         ImGui.BeginDisabled(!canStart);
-        var preview = ImGui.Button("Preview");
+        var style = ImGui.GetStyle();
+        var buttonSize = new Vector2(
+            MathF.Max(ImGui.CalcTextSize("Preview").X, ImGui.CalcTextSize("Apply Prices").X) + 2f * style.FramePadding.X,
+            ImGui.GetFrameHeight());
+        var fitSideBySide = 2f * buttonSize.X + style.ItemSpacing.X <= ImGui.GetContentRegionAvail().X;
+        var preview = ImGui.Button("Preview", buttonSize);
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("Check listings without changing prices.");
-        ImGui.SameLine();
-        var apply = ImGui.SmallButton("Apply Prices");
+        if (fitSideBySide)
+            ImGui.SameLine();
+        var apply = ImGui.Button("Apply Prices", buttonSize);
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("Start a live repricing run for this scope.");
         ImGui.EndDisabled();
@@ -282,7 +337,7 @@ public sealed class MainWindow : Window
         }
     }
 
-    private void DrawLatestRun()
+    private bool DrawLatestRun()
     {
         if (PreferMultiRunAsLatest() &&
             (multiRunner.IsRunning || multiRunner.TotalRetainers > 0 || multiRunner.Summaries.Count > 0))
@@ -315,8 +370,7 @@ public sealed class MainWindow : Window
                 multiRunner.DryRunMode);
 
             ImGui.TextWrapped(multiRunner.Status);
-            DrawListingResults(multiRunner.PreviewResults, multiRunner.DryRunMode);
-            return;
+            return DrawListingResults(multiRunner.PreviewResults, multiRunner.DryRunMode);
         }
 
         if (autoRunner.IsRunning ||
@@ -351,13 +405,13 @@ public sealed class MainWindow : Window
                 autoRunner.DryRunMode);
 
             ImGui.TextWrapped(autoRunner.Status);
-            DrawListingResults(autoRunner.PreviewResults, autoRunner.DryRunMode);
-            return;
+            return DrawListingResults(autoRunner.PreviewResults, autoRunner.DryRunMode);
         }
 
         ImGui.Separator();
         ImGui.TextUnformatted("Latest run");
         ImGui.TextDisabled("Run a preview to review prices before applying changes.");
+        return false;
     }
 
     private static void DrawSimpleRunSummary(
@@ -399,15 +453,16 @@ public sealed class MainWindow : Window
         ImGui.TextWrapped($"{(running ? "Current run" : "Latest run")} · {mode} · {scope}");
     }
 
-    private void DrawListingResults(IReadOnlyList<DryRunPreviewResult> results, bool preview)
+    private bool DrawListingResults(IReadOnlyList<DryRunPreviewResult> results, bool preview)
     {
         if (results.Count == 0)
         {
             ImGui.TextDisabled("No listing decisions yet.");
-            return;
+            return false;
         }
 
         var firstGroup = true;
+        var tableVisible = false;
         foreach (var group in results.GroupBy(x => x.RetainerName))
         {
             var wouldChange = group.Count(x => x.WouldChange);
@@ -419,9 +474,12 @@ public sealed class MainWindow : Window
             if (!expanded)
                 continue;
 
+            tableVisible = true;
             DrawSuggestionTable(group.ToArray(), group.Key);
             ImGui.Spacing();
         }
+
+        return tableVisible;
     }
 
     private static string BuildRetainerSummary(RetainerRunSummary summary, bool dryRun)
@@ -448,16 +506,16 @@ public sealed class MainWindow : Window
         return string.Join(" | ", parts);
     }
 
-    private void DrawLatestRunChanges()
+    private bool DrawLatestRunChanges()
     {
         if (!ImGui.CollapsingHeader("Run history###Latest run changes"))
-            return;
+            return false;
 
         ImGui.TextDisabled("Last 5 completed runs, grouped by retainer.");
         if (configuration.RunHistory.Count == 0)
         {
             ImGui.TextDisabled("No completed run history yet.");
-            return;
+            return false;
         }
 
         for (var runIndex = 0; runIndex < configuration.RunHistory.Count; runIndex++)
@@ -471,7 +529,7 @@ public sealed class MainWindow : Window
             if (!ImGui.CollapsingHeader(runLabel, flags))
                 continue;
 
-            ImGui.TextDisabled($"Duration {FormatDuration(TimeSpan.FromMilliseconds(run.DurationMilliseconds))} | {(run.DryRun ? "would recover" : "recovered")} {run.PriceRecovered} | recovery blocked {run.PriceRecoveryBlocked} | outlier blocked {run.OutlierBlocked}");
+            ImGui.TextWrapped($"Duration {FormatDuration(TimeSpan.FromMilliseconds(run.DurationMilliseconds))} | {(run.DryRun ? "would recover" : "recovered")} {run.PriceRecovered} | recovery blocked {run.PriceRecoveryBlocked} | outlier blocked {run.OutlierBlocked}");
             foreach (var retainer in run.Retainers)
             {
                 var retainerLabel = $"{retainer.RetainerName} - {retainer.Changes.Count} recorded change(s)/decision(s)##history_retainer_{runIndex}_{retainer.RetainerName}";
@@ -487,6 +545,8 @@ public sealed class MainWindow : Window
                 DrawRunHistoryChangeTable(retainer.Changes, $"{runIndex}_{retainer.RetainerName}");
             }
         }
+
+        return true;
     }
 
     private static void DrawRunHistoryChangeTable(IReadOnlyList<RunChangeRecord> changes, string id)
@@ -844,6 +904,16 @@ public sealed class MainWindow : Window
 
         if (ImGui.CollapsingHeader("Advanced diagnostics"))
             DrawDiagnosticsTab();
+
+        var autoFit = configuration.AutoFitDashboard;
+        if (ImGui.Checkbox("Automatically fit dashboard", ref autoFit))
+        {
+            configuration.AutoFitDashboard = autoFit;
+            lastFittedSize = null;
+            configuration.Save();
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Resizing the dashboard manually turns auto-fit off.");
     }
 
     private void DrawPricingPanel()

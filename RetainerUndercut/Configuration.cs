@@ -106,6 +106,7 @@ public sealed class RunHistoryEntry
 public sealed class Configuration : IPluginConfiguration
 {
     public int Version { get; set; } = 6;
+    public bool AutoFitDashboard { get; set; } = true;
 
     public UndercutPricingMode PricingMode { get; set; } = UndercutPricingMode.FixedAmount;
     public int FixedUndercutAmount { get; set; } = 1;

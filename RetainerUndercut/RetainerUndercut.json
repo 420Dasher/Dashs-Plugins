@@ -1,7 +1,7 @@
 {
     "Author":  "Dash + AI",
     "Name":  "Retainer Undercut",
-    "AssemblyVersion":  "0.1.3.1",
+    "AssemblyVersion":  "0.1.3.2",
     "Punchline":  "Fast, safe retainer repricing with preview-first automation.",
     "Description":  "Preview and apply retainer market repricing with strict HQ/NQ separation, multi-retainer runs, Matchlist protection, per-item rules, safety guards, Price Recovery, and run history.",
     "ApplicableVersion":  "any",
