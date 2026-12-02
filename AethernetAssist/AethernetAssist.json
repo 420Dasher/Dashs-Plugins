@@ -2,7 +2,7 @@
     "Author":  "Dash + AI",
     "Name":  "AethernetAssist",
     "InternalName":  "AethernetAssist",
-    "AssemblyVersion":  "3.1.0.0",
+    "AssemblyVersion":  "3.1.0.1",
     "DalamudApiLevel":  15,
     "ApplicableVersion":  "any",
     "LoadRequiredState":  0,
@@ -11,6 +11,7 @@
     "LoadPriority":  0,
     "Punchline":  "Map-based Aetheryte and Aethernet navigation.",
     "Description":  "Click supported Aetherytes or Aethernet shards on the map to travel automatically. AethernetAssist handles teleports and walking to nearby crystals when needed. It also provides a compact interface for city and residential Aethernet, housing ward travel, Cosmic Exploration, and Light and Chaos World Visit.",
+    "IconUrl":  "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/main/plugins/AethernetAssist/icon.png",
     "Tags":  [
                  "aethernet",
                  "aetheryte",
