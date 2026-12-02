@@ -94,7 +94,7 @@
     "InternalName": "AethernetAssist",
     "Name": "AethernetAssist",
     "AssemblyVersion": "3.1.0.0",
-    "TestingAssemblyVersion": "3.1.0.0",
+    "TestingAssemblyVersion": "3.1.0.1",
     "DalamudApiLevel": 15,
     "TestingDalamudApiLevel": 15,
     "ApplicableVersion": "any",
@@ -116,7 +116,9 @@
     "DownloadLinkInstall": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/main/plugins/AethernetAssist/latest.zip",
     "DownloadLinkUpdate": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/main/plugins/AethernetAssist/latest.zip",
     "DownloadLinkTesting": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/testing/plugins/AethernetAssist/latest.zip",
-    "IconUrl": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/main/plugins/AethernetAssist/icon.png"
+    "IconUrl": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/main/plugins/AethernetAssist/icon.png",
+    "TestingChangelog": "Maintenance release. Restores the approved AethernetAssist icon in Dalamud after installation.",
+    "LastUpdate": 1796176104
   },
   {
     "Author": "Dash + AI",
