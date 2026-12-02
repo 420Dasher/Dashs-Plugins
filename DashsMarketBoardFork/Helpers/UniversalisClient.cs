@@ -123,7 +123,7 @@ namespace MarketBoardPlugin.Helpers
           }
         }
 
-        if (parsedRes.WorldId.HasValue)
+        if (parsedRes.WorldId.HasValue && !string.IsNullOrWhiteSpace(parsedRes.WorldName))
         {
           if (parsedRes.LastUploadTime > 0)
           {
@@ -135,14 +135,14 @@ namespace MarketBoardPlugin.Helpers
 
           foreach (var listing in parsedRes.Listings)
           {
-            listing.WorldID ??= parsedRes.WorldId;
-            listing.WorldName ??= parsedRes.WorldName;
+            (listing.WorldID, listing.WorldName) = ResolveSingleWorldSource(
+                listing.WorldID, listing.WorldName, parsedRes.WorldId.Value, parsedRes.WorldName);
           }
 
           foreach (var history in parsedRes.RecentHistory)
           {
-            history.WorldId ??= parsedRes.WorldId;
-            history.WorldName ??= parsedRes.WorldName;
+            (history.WorldId, history.WorldName) = ResolveSingleWorldSource(
+                history.WorldId, history.WorldName, parsedRes.WorldId.Value, parsedRes.WorldName);
           }
         }
 
@@ -218,6 +218,18 @@ namespace MarketBoardPlugin.Helpers
 
         this.disposedValue = true;
       }
+    }
+
+    private static (int? WorldId, string? WorldName) ResolveSingleWorldSource(
+        int? rowId, string? rowName, int responseId, string? responseName)
+    {
+      if ((rowId.HasValue && rowId.Value != responseId)
+          || (!string.IsNullOrWhiteSpace(rowName) && !string.Equals(rowName, responseName, StringComparison.OrdinalIgnoreCase)))
+      {
+        return (rowId, rowName);
+      }
+
+      return (rowId ?? responseId, string.IsNullOrWhiteSpace(rowName) ? responseName : rowName);
     }
   }
 }
