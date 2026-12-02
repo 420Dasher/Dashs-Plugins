@@ -4,9 +4,11 @@
 
 namespace MarketBoardPlugin
 {
+  using System;
   using System.Collections.Generic;
   using System.Diagnostics.CodeAnalysis;
   using Dalamud.Configuration;
+  using MarketBoardPlugin.Models;
 
   /// <summary>
   /// Configuration for MBPlugin.
@@ -19,12 +21,17 @@ namespace MarketBoardPlugin
     public int Version { get; set; } = 1;
 
     /// <summary>
-    /// Gets or sets a value indicating whether cross data center was selected.
+    /// Gets or sets the market scope preference.
+    /// </summary>
+    public MarketScope Scope { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the legacy cross data center mode was selected.
     /// </summary>
     public bool CrossDataCenter { get; set; }
 
     /// <summary>
-    /// Gets or sets a value indicating whether cross world was selected.
+    /// Gets or sets a value indicating whether the legacy cross world mode was selected.
     /// </summary>
     public bool CrossWorld { get; set; }
 
@@ -90,8 +97,26 @@ namespace MarketBoardPlugin
     public int HistoryCount { get; set; } = 50;
 
     /// <summary>
-    /// Gets or sets a value indicating whether the Oceania DC should be included in the Cross-DC filter.
+    /// Gets or sets a value indicating whether the legacy Oceania option was enabled.
     /// </summary>
     public bool IncludeOceaniaDC { get; set; } = true;
+
+    internal bool MigrateScope()
+    {
+      if (this.Version < 2)
+      {
+        this.Scope = this.CrossDataCenter || this.CrossWorld ? MarketScope.Europe : MarketScope.CurrentWorld;
+        this.Version = 2;
+        return true;
+      }
+
+      if (Enum.IsDefined(this.Scope))
+      {
+        return false;
+      }
+
+      this.Scope = MarketScope.CurrentWorld;
+      return true;
+    }
   }
 }

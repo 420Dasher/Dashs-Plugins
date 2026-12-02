@@ -55,15 +55,6 @@ namespace MarketBoardPlugin
 
       ImGui.Spacing();
       ImGui.Separator();
-      ImGui.TextDisabled("MARKET SCOPE");
-
-      this.Checkbox("Include Oceania DC", "Toggles whether the Oceania DC should be included in the Cross-DC filter", this.Plugin.Config.IncludeOceaniaDC, (v) =>
-      {
-        this.Plugin.Config.IncludeOceaniaDC = v;
-        this.Plugin.ResetMarketData();
-      });
-
-      ImGui.Separator();
       ImGui.TextDisabled("DATA FRESHNESS");
       ImGui.TextDisabled("Age of the last world-specific market upload.");
 

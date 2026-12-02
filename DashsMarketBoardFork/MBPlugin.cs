@@ -49,6 +49,7 @@ namespace MarketBoardPlugin
     /// <param name="commandManager">The command manager.</param>
     /// <param name="framework">The framework.</param>
     /// <param name="playerState">The player state.</param>
+    /// <param name="clientState">The client session state.</param>
     /// <param name="gameGui">The game GUI.</param>
     /// <param name="textureProvider">The texture provider.</param>
     /// <param name="log">The plugin log.</param>
@@ -59,6 +60,7 @@ namespace MarketBoardPlugin
       ICommandManager commandManager,
       IFramework framework,
       IPlayerState playerState,
+      IClientState clientState,
       IGameGui gameGui,
       ITextureProvider textureProvider,
       IPluginLog log,
@@ -69,6 +71,7 @@ namespace MarketBoardPlugin
       this.CommandManager = commandManager;
       this.Framework = framework;
       this.PlayerState = playerState;
+      this.ClientState = clientState;
       this.GameGui = gameGui;
       this.TextureProvider = textureProvider;
       this.Log = log;
@@ -77,6 +80,10 @@ namespace MarketBoardPlugin
       this.UniversalisClient = new UniversalisClient(this);
 
       this.Config = this.PluginInterface.GetPluginConfig() as MBPluginConfig ?? new MBPluginConfig();
+      if (this.Config.MigrateScope())
+      {
+        this.PluginInterface.SavePluginConfig(this.Config);
+      }
 
       this.marketBoardWindow = new MarketBoardWindow(this);
       this.marketBoardConfigWindow = new MarketBoardConfigWindow(this);
@@ -152,6 +159,11 @@ namespace MarketBoardPlugin
     /// Gets the player state.
     /// </summary>
     public IPlayerState PlayerState { get; init; }
+
+    /// <summary>
+    /// Gets the client session state.
+    /// </summary>
+    public IClientState ClientState { get; init; }
 
     /// <summary>
     /// Gets the game GUI.
