@@ -41,6 +41,8 @@ public sealed class Plugin : IDalamudPlugin
     private readonly ISeStringEvaluator evaluator;
     private readonly ITargetManager targets;
     private readonly Configuration config;
+    private readonly PredictionValidation predictionValidation;
+    private readonly Lazy<string> predictionGameBuild;
     private readonly WindowSystem windows = new("GateAnnouncer");
     private readonly MainWindow window;
     private readonly HashSet<string> keeperNames;
@@ -83,6 +85,9 @@ public sealed class Plugin : IDalamudPlugin
         this.targets = targets;
 
         config = pluginInterface.GetPluginConfig() as Configuration ?? new Configuration();
+        predictionValidation = new(Path.Combine(pluginInterface.GetPluginConfigDirectory(), "gate-observations.json"), log);
+        predictionGameBuild = new(() => data.GameData.Repositories.TryGetValue("ffxiv", out var game)
+            ? game.Version ?? "unknown" : "unknown");
         var residents = data.GetExcelSheet<ENpcResident>(client.ClientLanguage);
         keeperNames = KeeperIds.Where(residents.HasRow)
             .Select(id => GateDialogue.Normalize(residents.GetRow(id).Singular.ExtractText()))
@@ -270,8 +275,15 @@ public sealed class Plugin : IDalamudPlugin
             talkPageTransition = null;
         if (config.Diagnostics)
             Trace($"Keeper {current.Keeper:X} {line} line ({source}): {macro ?? text}");
-        if (line == KeeperLine.Other || current.Resolve(now, TimeZoneInfo.Local) is not { } match)
+        if (line == KeeperLine.Other)
             return;
+        if (current.Resolve(now, TimeZoneInfo.Local) is not { } match)
+        {
+            // A valid Keeper pair can provide evidence of a changed pool even if dispatch rejects it.
+            if (current.FindUpcoming(now, TimeZoneInfo.Local) is { } observation)
+                RecordPredictionObservation(observation.Gate.Key, observation.StartsAt, now, observation.Venue);
+            return;
+        }
 
         var announcement = catalog.Build(match.Gate, match.StartsAt, match.Display, player.ContentId, player.CurrentWorld.RowId);
         var same = pending != null && pending.Character == announcement.Character && pending.World == announcement.World
@@ -306,6 +318,20 @@ public sealed class Plugin : IDalamudPlugin
             StartBatch(automatic: true);
         else
             OpenWindow();
+
+        RecordPredictionObservation(match.Gate.Key, match.StartsAt, now, match.Venue);
+    }
+
+    private void RecordPredictionObservation(uint gate, DateTimeOffset startsAt, DateTimeOffset observedAt, uint venue)
+    {
+        try
+        {
+            predictionValidation.Record(predictionGameBuild.Value, startsAt, observedAt, gate, venue);
+        }
+        catch (Exception ex)
+        {
+            log.Warning(ex, "Could not record a GATE prediction observation.");
+        }
     }
 
     private HashSet<string>? Selected => config.Destinations.GetValueOrDefault(player.ContentId);
@@ -662,11 +688,20 @@ public sealed class Plugin : IDalamudPlugin
     private sealed class MainWindow : Window
     {
         private readonly Plugin plugin;
+        private readonly Lazy<Dictionary<uint, string>> scheduleNames;
+        private PredictionValidation.Progress validationProgress;
+        private long nextValidationRead;
 
         internal MainWindow(Plugin plugin)
             : base($"GateAnnouncer {typeof(Plugin).Assembly.GetName().Version}###GateAnnouncer")
         {
             this.plugin = plugin;
+            scheduleNames = new(() =>
+            {
+                var names = plugin.data.GetExcelSheet<GoldSaucerTextData>(plugin.client.ClientLanguage);
+                return Gate.All.ToDictionary(gate => gate.Key, gate => names.TryGetRow(gate.NameRow, out var item)
+                    ? item.Text.ExtractText() : $"GATE {gate.Key}");
+            });
             Size = new Vector2(430, 390);
             SizeCondition = ImGuiCond.FirstUseEver;
             SizeConstraints = new WindowSizeConstraints
@@ -730,6 +765,60 @@ public sealed class Plugin : IDalamudPlugin
                 Toggle("Diagnostics", config.Diagnostics, value => config.Diagnostics = value);
                 Toggle("Dry run (local chat preview)", config.DryRun, value => config.DryRun = value);
             }
+
+            if (ImGui.CollapsingHeader("Predicted GATE schedule"))
+                DrawSchedule();
+        }
+
+        private void DrawSchedule()
+        {
+            var ticks = Environment.TickCount64;
+            if (ticks >= nextValidationRead)
+            {
+                validationProgress = plugin.predictionValidation.GetProgress(plugin.predictionGameBuild.Value);
+                nextValidationRead = ticks + 1000;
+            }
+            var progress = validationProgress;
+            ImGui.TextWrapped($"{progress.Observed} / {GatePrediction.ValidationTarget} unique Keeper observations. "
+                + $"{progress.Matched} matched, {progress.Mismatched} differed. {progress.Covered} / 9 combinations matched.");
+            if (progress.Mismatched > 0)
+                ImGui.TextWrapped("Keeper dialogue differs from the prediction for this game build.");
+            if (progress.Conflicting > 0)
+                ImGui.TextDisabled($"Conflicting Keeper readings excluded: {progress.Conflicting}");
+
+            var names = scheduleNames.Value;
+            if (ImGui.TreeNode("GATE filters"))
+            {
+                for (var index = 0; index < Gate.All.Length; index++)
+                {
+                    var bit = 1u << index;
+                    var selected = (plugin.config.ScheduleFilter & bit) != 0;
+                    if (ImGui.Checkbox(names[Gate.All[index].Key], ref selected))
+                    {
+                        plugin.config.ScheduleFilter ^= bit;
+                        plugin.Save();
+                    }
+                }
+                ImGui.TreePop();
+            }
+
+            var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var current = GatePrediction.SlotAt(now);
+            var shown = 0;
+            for (var slot = current + GatePrediction.SlotSeconds; slot <= current + 86400 && shown < 6; slot += GatePrediction.SlotSeconds)
+            {
+                var gate = GatePrediction.Predict(slot);
+                var index = Array.FindIndex(Gate.All, entry => entry.Key == gate);
+                if ((plugin.config.ScheduleFilter & (1u << index)) == 0)
+                    continue;
+
+                var start = DateTimeOffset.FromUnixTimeSeconds(slot).ToLocalTime();
+                var remaining = TimeSpan.FromSeconds(slot - now);
+                ImGui.TextUnformatted($"{start:g} ({start:zzz})  {names[gate]}  ·  {remaining:hh\\:mm\\:ss}");
+                shown++;
+            }
+            if (shown == 0)
+                ImGui.TextDisabled("No matching predicted GATEs in the next 24 hours.");
         }
 
         private void DrawPreview(Announcement announcement)

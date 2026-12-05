@@ -56,14 +56,23 @@ internal sealed class KeeperConversation(nint addon, ulong keeper)
 
     internal (Gate Gate, DateTimeOffset StartsAt, string Display, uint Venue)? Resolve(DateTimeOffset now, TimeZoneInfo zone)
     {
+        var upcomingGate = FindUpcoming(now, zone);
+        if (upcomingGate is not { } match || !match.Gate.Slots.Contains(match.StartsAt.Minute))
+            return null;
+
+        Completed = true;
+        return match;
+    }
+
+    internal (Gate Gate, DateTimeOffset StartsAt, string Display, uint Venue)? FindUpcoming(DateTimeOffset now, TimeZoneInfo zone)
+    {
         if (Completed || upcoming is not { } actor || clock is not { } time || actor.Venue != time.Venue)
             return null;
 
         var start = GateDialogue.ResolveStart(time.Hour, time.Minute, time.ObservedAt, zone);
-        if (start is not { } startsAt || startsAt <= now || !actor.Gate.Slots.Contains(startsAt.Minute))
+        if (start is not { } startsAt || startsAt <= now)
             return null;
 
-        Completed = true;
         return (actor.Gate, startsAt, time.Display, time.Venue);
     }
 }

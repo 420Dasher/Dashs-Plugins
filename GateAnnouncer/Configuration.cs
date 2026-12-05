@@ -11,6 +11,7 @@ public sealed class Configuration : IPluginConfiguration
     public bool GoldSaucerOnly { get; set; } = true;
     public bool Diagnostics { get; set; }
     public bool DryRun { get; set; }
+    public uint ScheduleFilter { get; set; } = 31;
     public Dictionary<ulong, HashSet<string>> Destinations { get; set; } = [];
     public List<Submission> RecentSubmissions { get; set; } = [];
 
