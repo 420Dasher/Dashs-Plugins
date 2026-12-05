@@ -189,11 +189,11 @@
   "Name": "GateAnnouncer",
   "InternalName": "GateAnnouncer",
   "AssemblyVersion": "0.0.0.0",
-  "TestingAssemblyVersion": "0.0.3.0",
+  "TestingAssemblyVersion": "0.0.4.0",
   "Description": "Preview and share the next Gold Saucer GATE after speaking to a GATE Keeper.",
   "Punchline": "Announce the next GATE from the Keeper's dialogue.",
   "Changelog": "Initial testing-only build.",
-  "TestingChangelog": "DEV3: Preserve upcoming GATE information across a same-Keeper Talk page reset. Add a native Cross-world Linkshells shortcut and show named but unverified slots as unavailable.",
+  "TestingChangelog": "DEV4: Fix blank auto-translate entries by encoding the Completion row IDs for the GATE label and event name. Verified native dictionary evaluation across all four supported languages.",
   "ApplicableVersion": "any",
   "Tags": [
     "gold saucer",
@@ -212,6 +212,6 @@
   "DownloadLinkInstall": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/testing/plugins/GateAnnouncer/latest.zip",
   "DownloadLinkUpdate": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/testing/plugins/GateAnnouncer/latest.zip",
   "DownloadLinkTesting": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/testing/plugins/GateAnnouncer/latest.zip",
-  "LastUpdate": 1796437135
+  "LastUpdate": 1796437790
 }
 ]
