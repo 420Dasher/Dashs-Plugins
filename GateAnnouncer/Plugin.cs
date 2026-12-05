@@ -285,7 +285,7 @@ public sealed class Plugin : IDalamudPlugin
         pending = announcement;
         status = announcement.IsResolved ? "Ready to send." : "A required auto-translate entry could not be resolved.";
         Trace($"Matched {announcement.DetectedName} at {match.Display} ({match.StartsAt:O}), venue {match.Venue}; "
-            + $"Completion [{announcement.Label.Group}/{announcement.Label.Key}, {announcement.Title.Group}/{announcement.Title.Key}].");
+            + $"Completion group/row [{announcement.Label.Group}/{announcement.Label.Row}, {announcement.Title.Group}/{announcement.Title.Row}].");
         if (announcement.IsResolved && config.Diagnostics)
             Trace($"Announcement bytes: {Convert.ToHexString(announcement.Build().Encode())}");
 
@@ -584,7 +584,7 @@ public sealed class Plugin : IDalamudPlugin
         {
             var status = entry.Text == null ? $"Unresolved · {label}" : $"Resolved · {entry.Text}";
             if (plugin.config.Diagnostics)
-                status += $" · Completion {entry.Row} · {entry.Group}/{entry.Key}";
+                status += $" · Completion row {entry.Row}, group {entry.Group}, key {entry.Key}";
             ImGui.TextWrapped(status);
         }
 

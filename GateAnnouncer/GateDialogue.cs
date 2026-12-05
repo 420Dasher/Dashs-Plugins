@@ -26,7 +26,8 @@ internal sealed record Gate(uint DictionaryRow, uint Key, uint DialogueChoice, u
 
 internal sealed record DictionaryEntry(uint Group, uint Key, uint Row, string? Text)
 {
-    internal AutoTranslatePayload Payload() => new(Group, Key);
+    // Completion entries with no lookup table encode the row ID as the Fixed macro's second expression.
+    internal AutoTranslatePayload Payload() => new(Group, Row);
 }
 
 internal sealed record Announcement(Gate Gate, string DetectedName, DateTimeOffset StartsAt, string DisplayTime, ulong Character,
