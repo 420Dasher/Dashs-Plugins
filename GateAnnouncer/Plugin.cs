@@ -20,7 +20,7 @@ namespace GateAnnouncer;
 public sealed class Plugin : IDalamudPlugin
 {
     private const string Command = "/gateannouncer";
-    private const int PairWindowMs = 8000;
+    private const int RepeatDetectionWindowMs = 8000;
     private const int SendIntervalMs = 1250;
     private static readonly uint[] KeeperIds = [1011080, 1011084, 1011093];
     private readonly IDalamudPluginInterface pluginInterface;
@@ -40,11 +40,9 @@ public sealed class Plugin : IDalamudPlugin
     private readonly HashSet<string> keeperNames;
     private GateDialogue? dialogue;
     private bool dialogueInitializationFailed;
-    private ActorEvidence? actor;
-    private TimeEvidence? time;
+    private KeeperConversation? conversation;
     private Announcement? pending;
     private Batch? batch;
-    private string? lastTalkBody;
     private long nextTalkRead;
     private long lastDetection;
     private long nextSend;
@@ -125,47 +123,24 @@ public sealed class Plugin : IDalamudPlugin
 
     private void OnChat(IHandleableChatMessage message)
     {
-        if (!InContext)
+        if (!InContext || conversation is not { Completed: false } current || !current.TryBindKeeper(TargetedKeeper()))
             return;
 
         if (message.LogKind is XivChatType.NPCDialogue or XivChatType.NPCDialogueAnnouncements)
         {
             var name = GateDialogue.Normalize(message.OriginalSender.ExtractText());
             if (keeperNames.Contains(name))
-                ReadActor(message.OriginalMessage.ExtractText(), TargetedKeeper(), $"chat:{message.LogKind}",
-                    message.OriginalMessage.ToMacroString());
+                ReadKeeperLine(current, message.OriginalMessage.ExtractText(), $"chat:{message.LogKind}",
+                    config.Diagnostics ? message.OriginalMessage.ToMacroString() : null);
             return;
         }
 
-        var isSystem = message.LogKind is XivChatType.SystemMessage or XivChatType.Notice;
-        if (!isSystem && !config.Diagnostics)
+        // A system line has no Keeper sender. Associate it only with an event already read in this Talk session.
+        if (!current.HasEvent || message.LogKind is not (XivChatType.SystemMessage or XivChatType.Notice))
             return;
 
-        var keeper = TargetedKeeper();
-        var ticks = Environment.TickCount64;
-        if (keeper == 0 && (actor == null || ticks - actor.Received > PairWindowMs))
-            return;
-        if (!TryGetDialogue(out var catalog))
-            return;
-
-        var text = message.OriginalMessage.ExtractText();
-        var reading = catalog.ParseTime(text);
-        if (!isSystem)
-        {
-            if (reading != null)
-                Trace($"GATE time text appeared under unexpected chat kind {message.LogKind}: {message.OriginalMessage.ToMacroString()}");
-            return;
-        }
-        if (reading is not { } parsed)
-        {
-            if (config.Diagnostics && (keeper != 0 || lastTalkBody != null))
-                Trace($"Unmatched system line ({message.LogKind}) near the GATE Keeper: {message.OriginalMessage.ToMacroString()}");
-            return;
-        }
-
-        Trace($"System line ({message.LogKind}, keeper {keeper:X}): {message.OriginalMessage.ToMacroString()}");
-        time = new(parsed.Venue, parsed.Hour, parsed.Minute, parsed.Display, keeper, ticks, DateTimeOffset.UtcNow);
-        TryPair();
+        ReadKeeperLine(current, message.OriginalMessage.ExtractText(), $"chat:{message.LogKind}",
+            config.Diagnostics ? message.OriginalMessage.ToMacroString() : null, clockOnly: true);
     }
 
     private unsafe void OnTalkUpdate(AddonEvent eventType, AddonArgs args)
@@ -174,49 +149,66 @@ public sealed class Plugin : IDalamudPlugin
         if (ticks < nextTalkRead || !InContext || args.Addon.Address == nint.Zero)
             return;
 
-        var keeper = TargetedKeeper();
-        var addon = (AddonTalk*)args.Addon.Address;
-        if (!addon->IsVisible || !addon->IsReady)
+        var address = args.Addon.Address;
+        var addon = (AddonTalk*)address;
+        if (!addon->IsVisible)
+        {
+            if (conversation?.Addon == address)
+                ClearConversation();
+            return;
+        }
+        if (!addon->IsReady)
             return;
 
         nextTalkRead = ticks + 200;
+        var keeper = TargetedKeeper();
         Span<nint> nodes = [(nint)addon->AtkTextNode220, (nint)addon->AtkTextNode228, (nint)addon->AtkTextNode238,
             (nint)addon->AtkTextNode240, (nint)addon->AtkTextNode248];
 
-        var hasSpeaker = false;
-        foreach (var address in nodes)
+        if (conversation?.Addon != address)
         {
-            var text = ReadNode(address);
-            if (text.Length > 0 && keeperNames.Contains(GateDialogue.Normalize(text)))
+            conversation = null;
+            if (keeper == 0)
             {
-                hasSpeaker = true;
-                break;
+                var hasSpeaker = false;
+                foreach (var node in nodes)
+                {
+                    var text = ReadNode(node);
+                    if (text.Length > 0 && keeperNames.Contains(GateDialogue.Normalize(text)))
+                    {
+                        hasSpeaker = true;
+                        break;
+                    }
+                }
+                if (!hasSpeaker)
+                    return;
             }
+            conversation = new KeeperConversation(address, keeper);
+            Trace($"Opened Keeper Talk conversation for keeper {keeper:X}.");
         }
 
-        if (!hasSpeaker && keeper == 0)
-            return;
-
-        if (!TryGetDialogue(out var catalog))
+        var current = conversation;
+        if (current.Completed || !current.TryBindKeeper(keeper) || !TryGetDialogue(out var catalog))
             return;
 
         string? candidate = null;
-        foreach (var address in nodes)
+        foreach (var node in nodes)
         {
-            var text = ReadNode(address);
+            var text = ReadNode(node);
             if (text.Length < 15)
                 continue;
             candidate ??= text;
-            if (catalog.TryActor(text, out _))
+            if (catalog.TryActor(text, out _) || catalog.ParseTime(text) != null)
             {
                 candidate = text;
-                break;
+                if (!string.Equals(text, current.LastPage, StringComparison.Ordinal))
+                    break;
             }
         }
-        if (candidate != null && !string.Equals(candidate, lastTalkBody, StringComparison.Ordinal))
+        if (candidate != null && !string.Equals(candidate, current.LastPage, StringComparison.Ordinal))
         {
-            lastTalkBody = candidate;
-            ReadActor(candidate, keeper, "Talk addon", null);
+            current.LastPage = candidate;
+            ReadKeeperLine(current, candidate, "Talk addon", null);
         }
 
         static string ReadNode(nint address)
@@ -228,52 +220,34 @@ public sealed class Plugin : IDalamudPlugin
         }
     }
 
-    private void OnTalkReset(AddonEvent _, AddonArgs args) => lastTalkBody = null;
-
-    private void ReadActor(string text, ulong keeper, string source, string? macro)
+    private void OnTalkReset(AddonEvent _, AddonArgs args)
     {
-        if (config.Diagnostics)
-        {
-            var baseId = targets.Target?.BaseId ?? targets.SoftTarget?.BaseId ?? 0;
-            Trace($"Actor line ({source}, target base {baseId}, keeper {keeper:X}): {macro ?? text}");
-        }
-        if (!TryGetDialogue(out var catalog) || !catalog.TryActor(text, out var reading))
-        {
-            // A GATE in progress or any other dialogue invalidates an older unmatched actor line.
-            actor = null;
-            return;
-        }
-        actor = new(reading.Gate, reading.Venue, keeper, Environment.TickCount64);
-        Trace($"Upcoming GATE actor choice {reading.Gate.DialogueChoice}, venue {reading.Venue}. Waiting for matching clock text.");
-        TryPair();
+        if (conversation?.Addon == args.Addon.Address)
+            ClearConversation();
     }
 
-    private void TryPair()
+    private void ClearConversation()
     {
-        if (actor is not { } a || time is not { } t || dialogue == null)
-            return;
-        if (Math.Abs(a.Received - t.Received) > PairWindowMs || a.Venue != t.Venue
-            || (a.Keeper != 0 && t.Keeper != 0 && a.Keeper != t.Keeper))
-        {
-            Trace($"Dialogue lines did not pair. Actor venue {a.Venue}, time venue {t.Venue}, "
-                + $"actor keeper {a.Keeper:X}, time keeper {t.Keeper:X}, interval {Math.Abs(a.Received - t.Received)} ms.");
-            return;
-        }
+        conversation = null;
+        nextTalkRead = 0;
+    }
 
-        actor = null;
-        time = null;
-        var start = GateDialogue.ResolveStart(t.Hour, t.Minute, t.ObservedAt, TimeZoneInfo.Local);
-        if (start is not { } startUtc || startUtc <= DateTimeOffset.UtcNow || !a.Gate.Slots.Contains(startUtc.Minute))
-        {
-            Trace($"Rejected actor choice {a.Gate.DialogueChoice}, clock {t.Display}, venue {t.Venue}, candidate UTC {start:O}.");
+    private void ReadKeeperLine(KeeperConversation current, string text, string source, string? macro, bool clockOnly = false)
+    {
+        if (!TryGetDialogue(out var catalog))
             return;
-        }
+        var now = DateTimeOffset.UtcNow;
+        var line = current.Observe(catalog, text, now, clockOnly);
+        if (config.Diagnostics)
+            Trace($"Keeper {current.Keeper:X} {line} line ({source}): {macro ?? text}");
+        if (line == KeeperLine.Other || current.Resolve(now, TimeZoneInfo.Local) is not { } match)
+            return;
 
-        var announcement = dialogue.Build(a.Gate, startUtc, t.Display, player.ContentId, player.CurrentWorld.RowId);
+        var announcement = catalog.Build(match.Gate, match.StartsAt, match.Display, player.ContentId, player.CurrentWorld.RowId);
         var same = pending != null && pending.Character == announcement.Character && pending.World == announcement.World
             && pending.StartsAt == announcement.StartsAt && pending.Gate == announcement.Gate;
         var ticks = Environment.TickCount64;
-        if (same && ticks - lastDetection < PairWindowMs)
+        if (same && ticks - lastDetection < RepeatDetectionWindowMs)
             return;
 
         lastDetection = ticks;
@@ -293,7 +267,7 @@ public sealed class Plugin : IDalamudPlugin
 
         pending = announcement;
         status = announcement.IsResolved ? "Ready to send." : "A required auto-translate entry could not be resolved.";
-        Trace($"Matched {announcement.DetectedName} at {t.Display} ({startUtc:O}), venue {t.Venue}; "
+        Trace($"Matched {announcement.DetectedName} at {match.Display} ({match.StartsAt:O}), venue {match.Venue}; "
             + $"Completion [{announcement.Label.Group}/{announcement.Label.Key}, {announcement.Title.Group}/{announcement.Title.Key}].");
         if (announcement.IsResolved && config.Diagnostics)
             Trace($"Announcement bytes: {Convert.ToHexString(announcement.Build().Encode())}");
@@ -426,9 +400,7 @@ public sealed class Plugin : IDalamudPlugin
 
     private void OnTerritoryChanged(uint _)
     {
-        actor = null;
-        time = null;
-        lastTalkBody = null;
+        ClearConversation();
         nextDestinationRefresh = 0;
         CancelBatch("Dispatch cancelled after changing area.");
     }
@@ -472,10 +444,6 @@ public sealed class Plugin : IDalamudPlugin
         windows.RemoveAllWindows();
     }
 
-    private sealed record ActorEvidence(Gate Gate, uint Venue, ulong Keeper, long Received);
-    private sealed record TimeEvidence(uint Venue, int Hour, int Minute, string Display, ulong Keeper, long Received,
-        DateTimeOffset ObservedAt);
-
     private sealed class Batch(Announcement announcement, Queue<Destination> remaining, byte[] payload,
         bool automatic, long readyDeadline)
     {
@@ -512,8 +480,7 @@ public sealed class Plugin : IDalamudPlugin
             if (Toggle("Enabled", config.Enabled, value => config.Enabled = value) && !config.Enabled)
             {
                 plugin.CancelBatch("Dispatch cancelled because GateAnnouncer was disabled.");
-                plugin.actor = null;
-                plugin.time = null;
+                plugin.ClearConversation();
             }
             Toggle("Automatically send announcements", config.Automatic, value => config.Automatic = value);
 
