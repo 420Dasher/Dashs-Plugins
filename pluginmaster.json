@@ -189,11 +189,11 @@
   "Name": "GateAnnouncer",
   "InternalName": "GateAnnouncer",
   "AssemblyVersion": "0.0.0.0",
-  "TestingAssemblyVersion": "0.0.8.0",
+  "TestingAssemblyVersion": "0.0.9.0",
   "Description": "Preview and share the next Gold Saucer GATE after speaking to a GATE Keeper.",
   "Punchline": "Announce the next GATE from the Keeper's dialogue.",
   "Changelog": "Initial testing-only build.",
-  "TestingChangelog": "DEV8: Add CWLS verification transition diagnostics around area changes, native panel refresh and dispatch.",
+  "TestingChangelog": "DEV9: Add a local predicted GATE schedule, filters, countdowns and ongoing passive comparison with GATE Keeper observations.",
   "ApplicableVersion": "any",
   "Tags": [
     "gold saucer",
@@ -212,6 +212,6 @@
   "DownloadLinkInstall": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/testing/plugins/GateAnnouncer/latest.zip",
   "DownloadLinkUpdate": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/testing/plugins/GateAnnouncer/latest.zip",
   "DownloadLinkTesting": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/testing/plugins/GateAnnouncer/latest.zip",
-  "LastUpdate": 1796479847
+  "LastUpdate": 1796483461
 }
 ]
