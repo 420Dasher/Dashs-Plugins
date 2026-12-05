@@ -4,6 +4,7 @@ using Dalamud.Game;
 using Dalamud.Game.Addon.Lifecycle;
 using Dalamud.Game.Addon.Lifecycle.AddonArgTypes;
 using Dalamud.Game.Chat;
+using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Game.ClientState.Objects.Enums;
 using Dalamud.Game.Command;
 using Dalamud.Game.Text;
@@ -11,6 +12,7 @@ using Dalamud.Interface.Windowing;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.UI;
+using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using Lumina.Excel.Sheets;
 using Lumina.Text.ReadOnly;
@@ -22,11 +24,14 @@ public sealed class Plugin : IDalamudPlugin
     private const string Command = "/gateannouncer";
     private const int RepeatDetectionWindowMs = 8000;
     private const int TalkPageTransitionMs = 2000;
+    private const int CrossWorldRefreshPollMs = 100;
+    private const int CrossWorldRefreshTimeoutMs = 2500;
     private static readonly uint[] KeeperIds = [1011080, 1011084, 1011093];
     private readonly IDalamudPluginInterface pluginInterface;
     private readonly IAddonLifecycle lifecycle;
     private readonly IChatGui chat;
     private readonly IClientState client;
+    private readonly ICondition conditions;
     private readonly ICommandManager commands;
     private readonly IDataManager data;
     private readonly IFramework framework;
@@ -47,18 +52,24 @@ public sealed class Plugin : IDalamudPlugin
     private long nextTalkRead;
     private long lastDetection;
     private long nextDestinationRefresh;
+    private bool crossWorldRefreshPending = true;
+    private long crossWorldRefreshDeadline;
+    private long nextCrossWorldRefreshPoll;
+    private uint ownedCrossWorldAddon;
+    private bool crossWorldDestinationsReady;
     private List<Destination> visibleDestinations = [];
     private readonly HashSet<string> submittedForPending = [];
     private string status = "Speak to a GATE Keeper for the next announcement.";
 
     public Plugin(IDalamudPluginInterface pluginInterface, IAddonLifecycle lifecycle, IChatGui chat,
         IClientState client, ICommandManager commands, IDataManager data, IFramework framework, IPlayerState player,
-        IPluginLog log, ISeStringEvaluator evaluator, ITargetManager targets)
+        IPluginLog log, ISeStringEvaluator evaluator, ITargetManager targets, ICondition conditions)
     {
         this.pluginInterface = pluginInterface;
         this.lifecycle = lifecycle;
         this.chat = chat;
         this.client = client;
+        this.conditions = conditions;
         this.commands = commands;
         this.data = data;
         this.framework = framework;
@@ -344,6 +355,7 @@ public sealed class Plugin : IDalamudPlugin
 
     private void OnFrame(IFramework _)
     {
+        UpdateCrossWorldLinkshells();
         if (batch is not { } active)
             return;
         if (!CanUse(active.Announcement) || config.DryRun || (active.Automatic && !config.Automatic))
@@ -404,6 +416,91 @@ public sealed class Plugin : IDalamudPlugin
         }
     }
 
+    private unsafe void UpdateCrossWorldLinkshells()
+    {
+        if (!crossWorldRefreshPending && crossWorldRefreshDeadline == 0)
+            return;
+
+        if (!config.Enabled || !client.IsLoggedIn || !player.IsLoaded || player.ContentId == 0)
+        {
+            CloseOwnedCrossWorldPanel();
+            return;
+        }
+
+        var now = Environment.TickCount64;
+        if (now < nextCrossWorldRefreshPoll)
+            return;
+
+        nextCrossWorldRefreshPoll = now + CrossWorldRefreshPollMs;
+        var agent = AgentCrossWorldLinkshell.Instance();
+        if (crossWorldRefreshDeadline == 0)
+        {
+            if (batch != null || conversation != null || conditions[ConditionFlag.BetweenAreas]
+                || conditions[ConditionFlag.BetweenAreas51] || conditions[ConditionFlag.OccupiedInEvent]
+                || agent == null || !NativeChat.IsReady())
+                return;
+
+            if (agent->IsAgentActive() || agent->IsAddonShown() || CrossWorldDataReady(ReadDestinations(), Selected))
+            {
+                crossWorldRefreshPending = false;
+                return;
+            }
+            if (!agent->IsActivatable())
+                return;
+
+            crossWorldRefreshPending = false;
+            crossWorldRefreshDeadline = now + CrossWorldRefreshTimeoutMs;
+            agent->Show();
+            ownedCrossWorldAddon = agent->GetAddonId();
+            Trace("Opened the native Cross-world Linkshells panel to refresh destinations.");
+            return;
+        }
+
+        var addon = agent == null ? 0 : agent->GetAddonId();
+        if (ownedCrossWorldAddon != 0 && addon != ownedCrossWorldAddon)
+        {
+            CloseOwnedCrossWorldPanel();
+            return;
+        }
+
+        ownedCrossWorldAddon = addon;
+        var ready = agent != null && addon != 0 && agent->IsAddonReady()
+            && CrossWorldDataReady(ReadDestinations(), Selected);
+        // Give the native panel one more poll to settle before closing it.
+        if ((ready && crossWorldDestinationsReady) || now >= crossWorldRefreshDeadline)
+        {
+            Trace(ready ? "Cross-world linkshell destinations refreshed."
+                : "Automatic CWLS refresh reached its timeout; unverifiable destinations remain unavailable.");
+            CloseOwnedCrossWorldPanel();
+            return;
+        }
+        crossWorldDestinationsReady = ready;
+    }
+
+    private static bool CrossWorldDataReady(IReadOnlyCollection<Destination> destinations, HashSet<string>? selected) =>
+        destinations.Any(destination => destination.Available && destination.Key.StartsWith("cwls:", StringComparison.Ordinal))
+        && !destinations.Any(destination => destination.Key.StartsWith("cwls-unverified:", StringComparison.Ordinal))
+        && (selected == null || selected.Where(key => key.StartsWith("cwls:", StringComparison.Ordinal))
+            .All(key => destinations.Any(destination => destination.Available && destination.Key == key)));
+
+    private unsafe void CloseOwnedCrossWorldPanel()
+    {
+        if (crossWorldRefreshDeadline == 0)
+            return;
+
+        var addon = ownedCrossWorldAddon;
+        crossWorldRefreshDeadline = 0;
+        ownedCrossWorldAddon = 0;
+        crossWorldDestinationsReady = false;
+        nextDestinationRefresh = 0;
+        if (addon == 0 || !client.IsLoggedIn)
+            return;
+
+        var agent = AgentCrossWorldLinkshell.Instance();
+        if (agent != null && agent->GetAddonId() == addon && agent->IsAddonShown())
+            agent->Hide();
+    }
+
     private static string BatchSummary(Batch active) =>
         $"Submitted {active.Submitted}, skipped {active.Skipped}, failed {active.Failed}";
 
@@ -418,6 +515,11 @@ public sealed class Plugin : IDalamudPlugin
 
     private void OnTerritoryChanged(uint _)
     {
+        if (crossWorldRefreshDeadline != 0)
+        {
+            CloseOwnedCrossWorldPanel();
+            crossWorldRefreshPending = true;
+        }
         ClearConversation();
         nextDestinationRefresh = 0;
         CancelBatch("Dispatch cancelled after changing area.");
@@ -426,6 +528,8 @@ public sealed class Plugin : IDalamudPlugin
     private void OnLogout(int _, int __)
     {
         OnTerritoryChanged(0);
+        crossWorldRefreshPending = true;
+        nextCrossWorldRefreshPoll = 0;
         dialogue = null;
         dialogueInitializationFailed = false;
         pending = null;
@@ -452,6 +556,13 @@ public sealed class Plugin : IDalamudPlugin
         client.Logout -= OnLogout;
         client.TerritoryChanged -= OnTerritoryChanged;
         framework.Update -= OnFrame;
+        if (crossWorldRefreshDeadline != 0)
+        {
+            if (framework.IsInFrameworkUpdateThread)
+                CloseOwnedCrossWorldPanel();
+            else
+                _ = framework.RunOnFrameworkThread(CloseOwnedCrossWorldPanel);
+        }
         lifecycle.UnregisterListener(OnTalkUpdate);
         lifecycle.UnregisterListener(OnTalkReset);
         chat.ChatMessage -= OnChat;
@@ -630,16 +741,12 @@ public sealed class Plugin : IDalamudPlugin
                 ImGui.PopID();
             }
 
-            if (destinations.Count > 0 && !destinations.Any(destination =>
-                    destination.Available && destination.Command.StartsWith("/cwl", StringComparison.Ordinal)))
-            {
-                ImGui.TextWrapped("Open the game panel to refresh cross-world linkshells.");
-                if (ImGui.SmallButton("Open Cross-world Linkshells"))
-                    NativeChat.OpenCrossWorldLinkshells();
-            }
+            if (plugin.crossWorldRefreshDeadline != 0)
+                ImGui.TextDisabled("Refreshing cross-world linkshells…");
 
             var stored = plugin.Selected;
-            if (stored != null && stored.Any(key => destinations.All(destination => destination.Key != key)))
+            if (plugin.crossWorldRefreshDeadline == 0 && stored != null
+                && stored.Any(key => destinations.All(destination => destination.Key != key)))
             {
                 ImGui.TextDisabled("Some saved destinations are unavailable.");
                 if (ImGui.SmallButton("Remove unavailable selections"))

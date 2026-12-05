@@ -2,7 +2,6 @@ using System.Text;
 using FFXIVClientStructs.FFXIV.Client.Game.Group;
 using FFXIVClientStructs.FFXIV.Client.System.String;
 using FFXIVClientStructs.FFXIV.Client.UI;
-using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Client.UI.Info;
 using FFXIVClientStructs.FFXIV.Client.UI.Shell;
 
@@ -102,13 +101,6 @@ internal static unsafe class NativeChat
         var ambiguous = destinations.GroupBy(x => x.Key).Where(grouping => grouping.Count() > 1)
             .Select(grouping => grouping.Key).ToHashSet();
         return destinations.Where(x => !ambiguous.Contains(x.Key)).ToList();
-    }
-
-    internal static void OpenCrossWorldLinkshells()
-    {
-        var agent = AgentCrossWorldLinkshell.Instance();
-        if (agent != null)
-            agent->Show();
     }
 
     internal static bool IsReady()
