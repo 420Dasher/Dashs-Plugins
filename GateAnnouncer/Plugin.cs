@@ -21,6 +21,7 @@ public sealed class Plugin : IDalamudPlugin
 {
     private const string Command = "/gateannouncer";
     private const int RepeatDetectionWindowMs = 8000;
+    private const int TalkPageTransitionMs = 2000;
     private const int SendIntervalMs = 1250;
     private static readonly uint[] KeeperIds = [1011080, 1011084, 1011093];
     private readonly IDalamudPluginInterface pluginInterface;
@@ -41,6 +42,7 @@ public sealed class Plugin : IDalamudPlugin
     private GateDialogue? dialogue;
     private bool dialogueInitializationFailed;
     private KeeperConversation? conversation;
+    private (KeeperConversation Previous, long Expires)? talkPageTransition;
     private Announcement? pending;
     private Batch? batch;
     private long nextTalkRead;
@@ -154,7 +156,7 @@ public sealed class Plugin : IDalamudPlugin
         if (!addon->IsVisible)
         {
             if (conversation?.Addon == address)
-                ClearConversation();
+                EndTalkPage();
             return;
         }
         if (!addon->IsReady)
@@ -167,7 +169,8 @@ public sealed class Plugin : IDalamudPlugin
 
         if (conversation?.Addon != address)
         {
-            conversation = null;
+            if (conversation != null)
+                EndTalkPage();
             if (keeper == 0)
             {
                 var hasSpeaker = false;
@@ -223,12 +226,21 @@ public sealed class Plugin : IDalamudPlugin
     private void OnTalkReset(AddonEvent _, AddonArgs args)
     {
         if (conversation?.Addon == args.Addon.Address)
-            ClearConversation();
+            EndTalkPage();
+    }
+
+    private void EndTalkPage()
+    {
+        if (conversation is { HasEvent: true, Completed: false, Keeper: not 0 } previous)
+            talkPageTransition = (previous, Environment.TickCount64 + TalkPageTransitionMs);
+        conversation = null;
+        nextTalkRead = 0;
     }
 
     private void ClearConversation()
     {
         conversation = null;
+        talkPageTransition = null;
         nextTalkRead = 0;
     }
 
@@ -238,6 +250,11 @@ public sealed class Plugin : IDalamudPlugin
             return;
         var now = DateTimeOffset.UtcNow;
         var line = current.Observe(catalog, text, now, clockOnly);
+        if (line == KeeperLine.Clock && talkPageTransition is { } transition
+            && Environment.TickCount64 <= transition.Expires && current.TryCarryEventFrom(transition.Previous))
+            Trace($"Carried the event across a Talk page reset for keeper {current.Keeper:X}.");
+        if (line != KeeperLine.Other)
+            talkPageTransition = null;
         if (config.Diagnostics)
             Trace($"Keeper {current.Keeper:X} {line} line ({source}): {macro ?? text}");
         if (line == KeeperLine.Other || current.Resolve(now, TimeZoneInfo.Local) is not { } match)
@@ -594,6 +611,14 @@ public sealed class Plugin : IDalamudPlugin
                 }
                 ImGui.EndDisabled();
                 ImGui.PopID();
+            }
+
+            if (destinations.Count > 0 && !destinations.Any(destination =>
+                    destination.Available && destination.Command.StartsWith("/cwl", StringComparison.Ordinal)))
+            {
+                ImGui.TextWrapped("Open the game panel to refresh cross-world linkshells.");
+                if (ImGui.SmallButton("Open Cross-world Linkshells"))
+                    NativeChat.OpenCrossWorldLinkshells();
             }
 
             var stored = plugin.Selected;

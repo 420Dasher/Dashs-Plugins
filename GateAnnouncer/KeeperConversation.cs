@@ -18,6 +18,16 @@ internal sealed class KeeperConversation(nint addon, ulong keeper)
     internal bool Completed { get; private set; }
     internal bool HasEvent => upcoming.HasValue;
 
+    internal bool TryCarryEventFrom(KeeperConversation previous)
+    {
+        if (Keeper == 0 || Keeper != previous.Keeper || previous.Completed || upcoming.HasValue
+            || previous.upcoming is not { } actor || clock?.Venue != actor.Venue)
+            return false;
+
+        upcoming = actor;
+        return true;
+    }
+
     internal bool TryBindKeeper(ulong candidate)
     {
         if (Keeper == 0)
