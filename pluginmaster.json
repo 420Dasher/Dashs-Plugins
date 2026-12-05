@@ -183,5 +183,35 @@
   "DownloadLinkUpdate": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/main/plugins/DashsMarketBoardFork/latest.zip",
   "DownloadLinkTesting": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/testing/plugins/DashsMarketBoardFork/latest.zip",
   "LastUpdate": 1796175292
+},
+{
+  "Author": "Dash + AI",
+  "Name": "GateAnnouncer",
+  "InternalName": "GateAnnouncer",
+  "AssemblyVersion": "0.0.0.0",
+  "TestingAssemblyVersion": "0.0.1.0",
+  "Description": "Preview and share the next Gold Saucer GATE after speaking to a GATE Keeper.",
+  "Punchline": "Announce the next GATE from the Keeper's dialogue.",
+  "Changelog": "Initial testing-only build.",
+  "TestingChangelog": "DEV1: Detect upcoming GATEs from Keeper dialogue, preview native auto-translate, and announce to selected channels with manual confirmation or optional automatic dispatch.",
+  "ApplicableVersion": "any",
+  "Tags": [
+    "gold saucer",
+    "gate",
+    "chat"
+  ],
+  "DalamudApiLevel": 15,
+  "TestingDalamudApiLevel": 15,
+  "LoadRequiredState": 0,
+  "LoadSync": false,
+  "CanUnloadAsync": false,
+  "LoadPriority": 0,
+  "AcceptsFeedback": true,
+  "IsHide": false,
+  "IsTestingExclusive": true,
+  "DownloadLinkInstall": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/testing/plugins/GateAnnouncer/latest.zip",
+  "DownloadLinkUpdate": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/testing/plugins/GateAnnouncer/latest.zip",
+  "DownloadLinkTesting": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/testing/plugins/GateAnnouncer/latest.zip",
+  "LastUpdate": 1796435092
 }
 ]
