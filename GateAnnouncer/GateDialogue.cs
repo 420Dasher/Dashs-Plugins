@@ -33,10 +33,17 @@ internal sealed record DictionaryEntry(uint Group, uint Key, uint Row, string? T
 internal sealed record Announcement(Gate Gate, string DetectedName, DateTimeOffset StartsAt, string DisplayTime, ulong Character,
     uint World, DictionaryEntry Label, DictionaryEntry Title)
 {
+    internal const string Prefix = "Next ";
     internal bool IsResolved => Label.Text != null && Title.Text != null;
     internal int Slot => StartsAt.UtcDateTime.Minute;
-    internal string Separator => $" :{Slot:00}  ";
-    internal SeString Build() => new SeStringBuilder().Add(Label.Payload()).AddText(Separator).Add(Title.Payload()).Build();
+    internal string Separator => $" at :{Slot:00} — ";
+
+    internal SeString Build() => new SeStringBuilder()
+        .AddText(Prefix)
+        .Add(Label.Payload())
+        .AddText(Separator)
+        .Add(Title.Payload())
+        .Build();
 }
 
 internal sealed partial class GateDialogue

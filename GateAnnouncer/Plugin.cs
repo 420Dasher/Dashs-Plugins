@@ -554,6 +554,8 @@ public sealed class Plugin : IDalamudPlugin
             ImGui.TextUnformatted($"{announcement.DetectedName} · {announcement.DisplayTime} (Earth Time)");
             if (announcement.IsResolved)
             {
+                ImGui.TextUnformatted(Announcement.Prefix);
+                ImGui.SameLine(0, 0);
                 DrawPayload(announcement.Label.Text!);
                 ImGui.SameLine(0, 0);
                 ImGui.TextUnformatted(announcement.Separator);
