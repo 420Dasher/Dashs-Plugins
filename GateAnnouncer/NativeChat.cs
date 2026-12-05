@@ -9,8 +9,21 @@ namespace GateAnnouncer;
 
 internal sealed record Destination(string Key, string Name, string Command, string Route, bool Available = true);
 
+internal enum CrossWorldSlotState
+{
+    ProxyUnavailable,
+    NoSlotName,
+    NoMatchingRecord,
+    NoMembership,
+    NoFoundationTime,
+    AmbiguousRecords,
+    Verified,
+}
+
 internal static unsafe class NativeChat
 {
+    internal const int CrossWorldSlotCount = 8;
+
     internal static List<Destination> GetDestinations(bool onHomeWorld)
     {
         var destinations = new List<Destination>
@@ -48,7 +61,7 @@ internal static unsafe class NativeChat
 
         var linkshells = InfoProxyLinkshell.Instance();
         var crossWorldLinkshells = InfoProxyCrossWorldLinkshell.Instance();
-        for (var slot = 0; slot < 8; slot++)
+        for (var slot = 0; slot < CrossWorldSlotCount; slot++)
         {
             if (linkshells != null)
             {
@@ -64,36 +77,20 @@ internal static unsafe class NativeChat
                 }
             }
 
-            if (crossWorldLinkshells != null)
-            {
-                var channelName = crossWorldLinkshells->GetCrossworldLinkshellName((uint)slot);
-                var name = channelName == null ? "" : channelName->ToString();
-                if (string.IsNullOrWhiteSpace(name))
-                    continue;
+            var state = ReadCrossWorldSlot(crossWorldLinkshells, slot, out var crossWorldName, out var founded);
+            if (state is CrossWorldSlotState.ProxyUnavailable or CrossWorldSlotState.NoSlotName)
+                continue;
 
-                uint founded = 0;
-                foreach (ref var shell in crossWorldLinkshells->CrossWorldLinkshells)
-                {
-                    if (shell.MembershipType == 0 || shell.FoundationTime == 0 || shell.Name.ToString() != name)
-                        continue;
-                    if (founded != 0)
-                    {
-                        founded = 0;
-                        break;
-                    }
-                    founded = shell.FoundationTime;
-                }
-                // API 15 exposes the name and foundation timestamp, but no community ID.
-                if (founded != 0)
-                {
-                    var key = $"cwls:{founded}:{name}";
-                    destinations.Add(new(key, name, $"/cwl{slot + 1}", key));
-                }
-                else
-                {
-                    var key = $"cwls-unverified:{slot}";
-                    destinations.Add(new(key, $"{name} (unverified)", $"/cwl{slot + 1}", key, Available: false));
-                }
+            // API 15 exposes the name and foundation timestamp, but no community ID.
+            if (state == CrossWorldSlotState.Verified)
+            {
+                var key = $"cwls:{founded}:{crossWorldName}";
+                destinations.Add(new(key, crossWorldName, $"/cwl{slot + 1}", key));
+            }
+            else
+            {
+                var key = $"cwls-unverified:{slot}";
+                destinations.Add(new(key, $"{crossWorldName} (unverified)", $"/cwl{slot + 1}", key, Available: false));
             }
         }
 
@@ -101,6 +98,50 @@ internal static unsafe class NativeChat
         var ambiguous = destinations.GroupBy(x => x.Key).Where(grouping => grouping.Count() > 1)
             .Select(grouping => grouping.Key).ToHashSet();
         return destinations.Where(x => !ambiguous.Contains(x.Key)).ToList();
+    }
+
+    internal static void ReadCrossWorldSlotStates(Span<CrossWorldSlotState> states)
+    {
+        var proxy = InfoProxyCrossWorldLinkshell.Instance();
+        for (var slot = 0; slot < states.Length; slot++)
+            states[slot] = ReadCrossWorldSlot(proxy, slot, out _, out _);
+    }
+
+    private static CrossWorldSlotState ReadCrossWorldSlot(InfoProxyCrossWorldLinkshell* proxy, int slot,
+        out string name, out uint founded)
+    {
+        name = "";
+        founded = 0;
+        if (proxy == null)
+            return CrossWorldSlotState.ProxyUnavailable;
+
+        var nativeName = proxy->GetCrossworldLinkshellName((uint)slot);
+        name = nativeName == null ? "" : nativeName->ToString();
+        if (string.IsNullOrWhiteSpace(name))
+            return CrossWorldSlotState.NoSlotName;
+
+        var matchingName = false;
+        var matchingMember = false;
+        foreach (ref var shell in proxy->CrossWorldLinkshells)
+        {
+            if (shell.Name.ToString() != name)
+                continue;
+            matchingName = true;
+            if (shell.MembershipType == 0)
+                continue;
+            matchingMember = true;
+            if (shell.FoundationTime == 0)
+                continue;
+            if (founded != 0)
+                return CrossWorldSlotState.AmbiguousRecords;
+            founded = shell.FoundationTime;
+        }
+
+        if (founded != 0)
+            return CrossWorldSlotState.Verified;
+        if (matchingMember)
+            return CrossWorldSlotState.NoFoundationTime;
+        return matchingName ? CrossWorldSlotState.NoMembership : CrossWorldSlotState.NoMatchingRecord;
     }
 
     internal static bool IsReady()

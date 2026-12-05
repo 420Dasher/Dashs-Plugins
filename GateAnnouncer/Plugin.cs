@@ -26,6 +26,7 @@ public sealed class Plugin : IDalamudPlugin
     private const int TalkPageTransitionMs = 2000;
     private const int CrossWorldRefreshPollMs = 100;
     private const int CrossWorldRefreshTimeoutMs = 2500;
+    private const int CrossWorldDiagnosticPollMs = 1000;
     private static readonly uint[] KeeperIds = [1011080, 1011084, 1011093];
     private readonly IDalamudPluginInterface pluginInterface;
     private readonly IAddonLifecycle lifecycle;
@@ -57,6 +58,9 @@ public sealed class Plugin : IDalamudPlugin
     private long nextCrossWorldRefreshPoll;
     private uint ownedCrossWorldAddon;
     private bool crossWorldDestinationsReady;
+    private readonly CrossWorldSlotState[] lastCrossWorldSlotStates = new CrossWorldSlotState[NativeChat.CrossWorldSlotCount];
+    private bool hasCrossWorldDiagnosticSample;
+    private long nextCrossWorldDiagnosticPoll;
     private List<Destination> visibleDestinations = [];
     private readonly HashSet<string> submittedForPending = [];
     private string status = "Speak to a GATE Keeper for the next announcement.";
@@ -328,6 +332,16 @@ public sealed class Plugin : IDalamudPlugin
             return;
 
         var valid = ReadDestinations().Where(destination => destination.Available && IsSelected(destination)).ToList();
+        if (config.Diagnostics && Selected is { } selected)
+        {
+            var unavailableCrossWorld = selected.Count(key => key.StartsWith("cwls:", StringComparison.Ordinal))
+                - valid.Count(destination => destination.Key.StartsWith("cwls:", StringComparison.Ordinal));
+            if (unavailableCrossWorld > 0)
+            {
+                Trace($"CWLS dispatch planning: {unavailableCrossWorld} saved CWLS destination(s) unavailable.");
+                TraceCrossWorldSlots("dispatch planning", logUnchanged: true);
+            }
+        }
         var unsent = valid.Where(destination => !IsAlreadySubmitted(announcement, destination.Key)).ToList();
         var skipped = valid.Count - unsent.Count;
         if (unsent.Count == 0)
@@ -356,6 +370,11 @@ public sealed class Plugin : IDalamudPlugin
     private void OnFrame(IFramework _)
     {
         UpdateCrossWorldLinkshells();
+        if (config.Diagnostics && Environment.TickCount64 >= nextCrossWorldDiagnosticPoll)
+        {
+            nextCrossWorldDiagnosticPoll = Environment.TickCount64 + CrossWorldDiagnosticPollMs;
+            TraceCrossWorldSlots("periodic check");
+        }
         if (batch is not { } active)
             return;
         if (!CanUse(active.Announcement) || config.DryRun || (active.Automatic && !config.Automatic))
@@ -379,6 +398,8 @@ public sealed class Plugin : IDalamudPlugin
         {
             active.Skipped++;
             Trace($"Skipped {expected.Command} because the destination changed, became unavailable or was already submitted.");
+            if (expected.Key.StartsWith("cwls:", StringComparison.Ordinal))
+                TraceCrossWorldSlots($"during dispatch skip for {expected.Command}", logUnchanged: true);
         }
         else
         {
@@ -440,9 +461,16 @@ public sealed class Plugin : IDalamudPlugin
                 || agent == null || !NativeChat.IsReady())
                 return;
 
-            if (agent->IsAgentActive() || agent->IsAddonShown() || CrossWorldDataReady(ReadDestinations(), Selected))
+            if (agent->IsAgentActive() || agent->IsAddonShown())
             {
                 crossWorldRefreshPending = false;
+                TraceCrossWorldSlots("refresh skipped because native panel is already active", logUnchanged: true);
+                return;
+            }
+            if (CrossWorldDataReady(ReadDestinations(), Selected))
+            {
+                crossWorldRefreshPending = false;
+                TraceCrossWorldSlots("refresh skipped because CWLS data is ready", logUnchanged: true);
                 return;
             }
             if (!agent->IsActivatable())
@@ -450,6 +478,7 @@ public sealed class Plugin : IDalamudPlugin
 
             crossWorldRefreshPending = false;
             crossWorldRefreshDeadline = now + CrossWorldRefreshTimeoutMs;
+            TraceCrossWorldSlots("before opening native panel for refresh", logUnchanged: true);
             agent->Show();
             ownedCrossWorldAddon = agent->GetAddonId();
             Trace("Opened the native Cross-world Linkshells panel to refresh destinations.");
@@ -459,6 +488,7 @@ public sealed class Plugin : IDalamudPlugin
         var addon = agent == null ? 0 : agent->GetAddonId();
         if (ownedCrossWorldAddon != 0 && addon != ownedCrossWorldAddon)
         {
+            TraceCrossWorldSlots("refresh interrupted because native addon changed", logUnchanged: true);
             CloseOwnedCrossWorldPanel();
             return;
         }
@@ -471,6 +501,8 @@ public sealed class Plugin : IDalamudPlugin
         {
             Trace(ready ? "Cross-world linkshell destinations refreshed."
                 : "Automatic CWLS refresh reached its timeout; unverifiable destinations remain unavailable.");
+            TraceCrossWorldSlots(ready ? "refresh finished with verified destinations" : "refresh timed out",
+                logUnchanged: true);
             CloseOwnedCrossWorldPanel();
             return;
         }
@@ -498,7 +530,38 @@ public sealed class Plugin : IDalamudPlugin
 
         var agent = AgentCrossWorldLinkshell.Instance();
         if (agent != null && agent->GetAddonId() == addon && agent->IsAddonShown())
+        {
             agent->Hide();
+            TraceCrossWorldSlots("after hiding the native panel opened by GateAnnouncer", logUnchanged: true);
+        }
+    }
+
+    private unsafe void TraceCrossWorldSlots(string reason, bool logUnchanged = false)
+    {
+        if (!config.Diagnostics || !client.IsLoggedIn || !player.IsLoaded || player.ContentId == 0)
+            return;
+
+        Span<CrossWorldSlotState> current = stackalloc CrossWorldSlotState[NativeChat.CrossWorldSlotCount];
+        NativeChat.ReadCrossWorldSlotStates(current);
+        var changed = !hasCrossWorldDiagnosticSample;
+        for (var slot = 0; slot < current.Length; slot++)
+            changed |= current[slot] != lastCrossWorldSlotStates[slot];
+        if (!logUnchanged && !changed)
+            return;
+
+        var slots = new List<string>(current.Length);
+        for (var slot = 0; slot < current.Length; slot++)
+        {
+            var transition = hasCrossWorldDiagnosticSample && current[slot] != lastCrossWorldSlotStates[slot]
+                ? $"{lastCrossWorldSlotStates[slot]} -> {current[slot]}" : current[slot].ToString();
+            slots.Add($"/cwl{slot + 1}={transition}");
+        }
+
+        var agent = AgentCrossWorldLinkshell.Instance();
+        var panelShown = agent != null && agent->IsAddonShown();
+        Trace($"CWLS {reason} (territory={client.TerritoryType}, panel shown={panelShown}): {string.Join(", ", slots)}.");
+        current.CopyTo(lastCrossWorldSlotStates);
+        hasCrossWorldDiagnosticSample = true;
     }
 
     private static string BatchSummary(Batch active) =>
@@ -513,8 +576,14 @@ public sealed class Plugin : IDalamudPlugin
         Trace(status);
     }
 
-    private void OnTerritoryChanged(uint _)
+    private void OnTerritoryChanged(uint territory)
     {
+        if (config.Diagnostics)
+        {
+            Trace($"CWLS area transition to {territory} (refresh pending={crossWorldRefreshPending}, "
+                + $"refresh in progress={crossWorldRefreshDeadline != 0}).");
+            nextCrossWorldDiagnosticPoll = 0;
+        }
         if (crossWorldRefreshDeadline != 0)
         {
             CloseOwnedCrossWorldPanel();
@@ -530,6 +599,8 @@ public sealed class Plugin : IDalamudPlugin
         OnTerritoryChanged(0);
         crossWorldRefreshPending = true;
         nextCrossWorldRefreshPoll = 0;
+        nextCrossWorldDiagnosticPoll = 0;
+        hasCrossWorldDiagnosticSample = false;
         dialogue = null;
         dialogueInitializationFailed = false;
         pending = null;
