@@ -22,7 +22,6 @@ public sealed class Plugin : IDalamudPlugin
     private const string Command = "/gateannouncer";
     private const int RepeatDetectionWindowMs = 8000;
     private const int TalkPageTransitionMs = 2000;
-    private const int SendIntervalMs = 1250;
     private static readonly uint[] KeeperIds = [1011080, 1011084, 1011093];
     private readonly IDalamudPluginInterface pluginInterface;
     private readonly IAddonLifecycle lifecycle;
@@ -47,7 +46,6 @@ public sealed class Plugin : IDalamudPlugin
     private Batch? batch;
     private long nextTalkRead;
     private long lastDetection;
-    private long nextSend;
     private long nextDestinationRefresh;
     private List<Destination> visibleDestinations = [];
     private readonly HashSet<string> submittedForPending = [];
@@ -355,8 +353,6 @@ public sealed class Plugin : IDalamudPlugin
         }
 
         var now = Environment.TickCount64;
-        if (now < nextSend)
-            return;
         if (!NativeChat.IsReady())
         {
             if (now >= active.ChatReadyDeadline)
@@ -374,12 +370,14 @@ public sealed class Plugin : IDalamudPlugin
         }
         else
         {
-            nextSend = now + SendIntervalMs;
-            active.ChatReadyDeadline = nextSend + 15000;
+            active.ChatReadyDeadline = now + 15000;
             try
             {
+                var submittedAt = Environment.TickCount64;
                 NativeChat.Submit(current.Command, active.Payload);
                 active.Submitted++;
+                active.FirstSubmittedAt ??= submittedAt;
+                active.LastSubmittedAt = submittedAt;
                 submittedForPending.Add(current.Key);
                 var announcement = active.Announcement;
                 config.RecentSubmissions.RemoveAll(sent => sent.StartsAt <= DateTimeOffset.UtcNow.ToUnixTimeSeconds());
@@ -398,7 +396,10 @@ public sealed class Plugin : IDalamudPlugin
         if (active.Remaining.Count == 0)
         {
             status = BatchSummary(active) + ".";
-            Trace(status);
+            if (config.Diagnostics && active.FirstSubmittedAt is { } first)
+                Trace($"{status} First-to-last native submission: {active.LastSubmittedAt - first} ms.");
+            else
+                Trace(status);
             batch = null;
         }
     }
@@ -469,6 +470,8 @@ public sealed class Plugin : IDalamudPlugin
         internal byte[] Payload { get; } = payload;
         internal bool Automatic { get; } = automatic;
         internal long ChatReadyDeadline { get; set; } = readyDeadline;
+        internal long? FirstSubmittedAt { get; set; }
+        internal long LastSubmittedAt { get; set; }
         internal int Submitted { get; set; }
         internal int Skipped { get; set; }
         internal int Failed { get; set; }
@@ -514,7 +517,7 @@ public sealed class Plugin : IDalamudPlugin
 
             var destinations = plugin.visibleDestinations;
             ImGui.Separator();
-            DrawDestinations(destinations);
+            DrawDestinations(destinations, announcement);
             var selected = destinations.Where(plugin.IsSelected).ToList();
             var availableCount = selected.Count(destination => destination.Available);
             var validCount = selected.Count(destination => destination.Available && (announcement == null
@@ -524,8 +527,7 @@ public sealed class Plugin : IDalamudPlugin
                     ? destination.Name : $"{destination.Name} (unavailable)")));
 
             ImGui.BeginDisabled(announcement == null || !plugin.CanUse(announcement) || plugin.batch != null || validCount == 0);
-            var label = config.DryRun ? $"Preview locally for {validCount} selected channel(s)"
-                : $"Send announcement to {validCount} selected channel(s)";
+            var label = SendButtonLabel(config.DryRun, validCount, selected.Count);
             if (ImGui.Button(label, new Vector2(-1, 0)))
                 plugin.StartBatch(automatic: false);
             ImGui.EndDisabled();
@@ -590,7 +592,15 @@ public sealed class Plugin : IDalamudPlugin
             ImGui.TextWrapped(status);
         }
 
-        private void DrawDestinations(List<Destination> destinations)
+        private static string SendButtonLabel(bool dryRun, int eligible, int selected)
+        {
+            var action = dryRun ? "Preview locally for" : "Send announcement to";
+            var count = eligible == selected ? $"{selected}" : $"{eligible} of {selected}";
+            var channels = selected == 1 ? "channel" : "channels";
+            return $"{action} {count} selected {channels}";
+        }
+
+        private void DrawDestinations(List<Destination> destinations, Announcement? announcement)
         {
             if (!ImGui.TreeNode("Chat destinations"))
                 return;
@@ -612,6 +622,11 @@ public sealed class Plugin : IDalamudPlugin
                     plugin.Save();
                 }
                 ImGui.EndDisabled();
+                if (selected && announcement != null && plugin.IsAlreadySubmitted(announcement, destination.Key))
+                {
+                    ImGui.SameLine();
+                    ImGui.TextDisabled("Already sent");
+                }
                 ImGui.PopID();
             }
 
