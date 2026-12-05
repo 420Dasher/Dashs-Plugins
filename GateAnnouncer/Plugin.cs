@@ -26,6 +26,7 @@ public sealed class Plugin : IDalamudPlugin
     private const int TalkPageTransitionMs = 2000;
     private const int CrossWorldRefreshPollMs = 100;
     private const int CrossWorldRefreshTimeoutMs = 2500;
+    private const int CrossWorldZoneSettleMs = 750;
     private const int CrossWorldDiagnosticPollMs = 1000;
     private static readonly uint[] KeeperIds = [1011080, 1011084, 1011093];
     private readonly IDalamudPluginInterface pluginInterface;
@@ -56,6 +57,7 @@ public sealed class Plugin : IDalamudPlugin
     private long lastDetection;
     private long nextDestinationRefresh;
     private bool crossWorldRefreshPending = true;
+    private bool crossWorldZoneRecoveryPending;
     private long crossWorldRefreshDeadline;
     private long nextCrossWorldRefreshPoll;
     private uint ownedCrossWorldAddon;
@@ -465,7 +467,7 @@ public sealed class Plugin : IDalamudPlugin
 
     private unsafe void UpdateCrossWorldLinkshells()
     {
-        if (!crossWorldRefreshPending && crossWorldRefreshDeadline == 0)
+        if (!crossWorldRefreshPending && !crossWorldZoneRecoveryPending && crossWorldRefreshDeadline == 0)
             return;
 
         if (!config.Enabled || !client.IsLoggedIn || !player.IsLoaded || player.ContentId == 0)
@@ -487,15 +489,21 @@ public sealed class Plugin : IDalamudPlugin
                 || agent == null || !NativeChat.IsReady())
                 return;
 
+            var zoneRecovery = crossWorldZoneRecoveryPending && !crossWorldRefreshPending;
             if (agent->IsAgentActive() || agent->IsAddonShown())
             {
                 crossWorldRefreshPending = false;
+                crossWorldZoneRecoveryPending = false;
                 TraceCrossWorldSlots("refresh skipped because native panel is already active", logUnchanged: true);
                 return;
             }
-            if (CrossWorldDataReady(ReadDestinations(), Selected))
+            var destinations = ReadDestinations();
+            var readyForUse = zoneRecovery ? SavedCrossWorldDataReady(destinations, Selected)
+                : CrossWorldDataReady(destinations, Selected);
+            if (readyForUse)
             {
                 crossWorldRefreshPending = false;
+                crossWorldZoneRecoveryPending = false;
                 TraceCrossWorldSlots("refresh skipped because CWLS data is ready", logUnchanged: true);
                 return;
             }
@@ -503,8 +511,10 @@ public sealed class Plugin : IDalamudPlugin
                 return;
 
             crossWorldRefreshPending = false;
+            crossWorldZoneRecoveryPending = false;
             crossWorldRefreshDeadline = now + CrossWorldRefreshTimeoutMs;
-            TraceCrossWorldSlots("before opening native panel for refresh", logUnchanged: true);
+            TraceCrossWorldSlots(zoneRecovery ? "before opening native panel after area change"
+                : "before opening native panel for refresh", logUnchanged: true);
             agent->Show();
             ownedCrossWorldAddon = agent->GetAddonId();
             Trace("Opened the native Cross-world Linkshells panel to refresh destinations.");
@@ -538,8 +548,14 @@ public sealed class Plugin : IDalamudPlugin
     private static bool CrossWorldDataReady(IReadOnlyCollection<Destination> destinations, HashSet<string>? selected) =>
         destinations.Any(destination => destination.Available && destination.Key.StartsWith("cwls:", StringComparison.Ordinal))
         && !destinations.Any(destination => destination.Key.StartsWith("cwls-unverified:", StringComparison.Ordinal))
-        && (selected == null || selected.Where(key => key.StartsWith("cwls:", StringComparison.Ordinal))
-            .All(key => destinations.Any(destination => destination.Available && destination.Key == key)));
+        && SavedCrossWorldDataReady(destinations, selected);
+
+    private static bool SavedCrossWorldDataReady(IReadOnlyCollection<Destination> destinations, HashSet<string>? selected) =>
+        selected == null || selected.Where(key => key.StartsWith("cwls:", StringComparison.Ordinal))
+            .All(key => destinations.Any(destination => destination.Available && destination.Key == key));
+
+    private static bool ShouldRecheckCrossWorldAfterZone(uint territory, bool goldSaucerOnly) =>
+        territory != 0 && (!goldSaucerOnly || territory == GateDialogue.GoldSaucer);
 
     private unsafe void CloseOwnedCrossWorldPanel()
     {
@@ -604,16 +620,16 @@ public sealed class Plugin : IDalamudPlugin
 
     private void OnTerritoryChanged(uint territory)
     {
+        CloseOwnedCrossWorldPanel();
+        crossWorldZoneRecoveryPending = ShouldRecheckCrossWorldAfterZone(territory, config.GoldSaucerOnly);
+        if (crossWorldZoneRecoveryPending)
+            nextCrossWorldRefreshPoll = Environment.TickCount64 + CrossWorldZoneSettleMs;
+
         if (config.Diagnostics)
         {
-            Trace($"CWLS area transition to {territory} (refresh pending={crossWorldRefreshPending}, "
-                + $"refresh in progress={crossWorldRefreshDeadline != 0}).");
+            Trace($"CWLS area transition to {territory} (startup refresh pending={crossWorldRefreshPending}, "
+                + $"saved destinations recheck pending={crossWorldZoneRecoveryPending}).");
             nextCrossWorldDiagnosticPoll = 0;
-        }
-        if (crossWorldRefreshDeadline != 0)
-        {
-            CloseOwnedCrossWorldPanel();
-            crossWorldRefreshPending = true;
         }
         ClearConversation();
         nextDestinationRefresh = 0;
