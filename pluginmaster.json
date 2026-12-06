@@ -189,11 +189,11 @@
   "Name": "GateAnnouncer",
   "InternalName": "GateAnnouncer",
   "AssemblyVersion": "0.0.0.0",
-  "TestingAssemblyVersion": "0.0.10.0",
+  "TestingAssemblyVersion": "0.0.11.0",
   "Description": "Preview and share the next Gold Saucer GATE after speaking to a GATE Keeper.",
   "Punchline": "Announce the next GATE from the Keeper's dialogue.",
   "Changelog": "Initial testing-only build.",
-  "TestingChangelog": "DEV10: Recheck saved cross-world linkshell destinations after zoning and automatically refresh missing membership in eligible areas.",
+  "TestingChangelog": "DEV11: Accept Keeper-confirmed Air Force One at :20 and validate the announced GATE slot without an outdated event-specific schedule filter.",
   "ApplicableVersion": "any",
   "Tags": [
     "gold saucer",
@@ -212,6 +212,6 @@
   "DownloadLinkInstall": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/testing/plugins/GateAnnouncer/latest.zip",
   "DownloadLinkUpdate": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/testing/plugins/GateAnnouncer/latest.zip",
   "DownloadLinkTesting": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/testing/plugins/GateAnnouncer/latest.zip",
-  "LastUpdate": 1796486303
+  "LastUpdate": 1796527550
 }
 ]
