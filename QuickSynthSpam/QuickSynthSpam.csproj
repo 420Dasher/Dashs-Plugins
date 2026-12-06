@@ -1,7 +1,7 @@
 <Project Sdk="Dalamud.NET.Sdk/15.0.0">
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>
-    <Version>0.1.1.0</Version>
+    <Version>0.1.2.0</Version>
     <AssemblyName>QuickSynthSpam</AssemblyName>
     <RootNamespace>QuickSynthSpam</RootNamespace>
     <Name>QuickSynthSpam</Name>
@@ -13,6 +13,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <IsPackable>false</IsPackable>
     <DalamudApiLevel>15</DalamudApiLevel>
+    <Tags>crafting;quick synthesis;synthesis;batch crafting;repair;automation;utility</Tags>
     <IconUrl>https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/main/plugins/QuickSynthSpam/icon.png</IconUrl>
   </PropertyGroup>
 </Project>

@@ -6,6 +6,7 @@ using Dalamud.Game.Addon.Lifecycle;
 using Dalamud.Game.Addon.Lifecycle.AddonArgTypes;
 using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Game.Command;
+using Dalamud.Interface.Colors;
 using Dalamud.IoC;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
@@ -19,7 +20,6 @@ using FFXIVClientStructs.FFXIV.Component.GUI;
 
 namespace QuickSynthSpam;
 
-// v0.1.0 - STABLE RELEASE
 public sealed unsafe class Plugin : IDalamudPlugin
 {
     [PluginService] private static IDalamudPluginInterface Pi { get; set; } = null!;
@@ -31,6 +31,7 @@ public sealed unsafe class Plugin : IDalamudPlugin
     [PluginService] private static ICondition Conditions { get; set; } = null!;
     [PluginService] private static IPluginLog Log { get; set; } = null!;
 
+    private static readonly string UiVersion = $"v{typeof(Plugin).Assembly.GetName().Version}";
     private readonly Configuration config;
 
     private enum Phase
@@ -236,22 +237,26 @@ public sealed unsafe class Plugin : IDalamudPlugin
             return;
 
         ImGui.SetNextWindowSize(
-            new Vector2(450f, 0f),
+            new Vector2(450f, 640f),
             ImGuiCond.FirstUseEver);
+        ImGui.SetNextWindowSizeConstraints(
+            new Vector2(340f, 300f),
+            new Vector2(float.MaxValue));
 
         if (!ImGui.Begin(
                 "QuickSynthSpam###QuickSynthSpam",
-                ref open,
-                ImGuiWindowFlags.AlwaysAutoResize))
+                ref open))
         {
             ImGui.End();
             return;
         }
 
-        var accent = new Vector4(0.40f, 0.88f, 0.68f, 1f);
-        var blue = new Vector4(0.40f, 0.75f, 0.98f, 1f);
-        var warning = new Vector4(0.98f, 0.72f, 0.36f, 1f);
-        var muted = new Vector4(0.65f, 0.67f, 0.72f, 1f);
+        ImGui.PushTextWrapPos(0f);
+
+        var accent = ThemeColor(ImGuiCol.CheckMark);
+        var active = ThemeColor(ImGuiCol.Text);
+        var warning = ImGuiColors.DalamudYellow;
+        var muted = ThemeColor(ImGuiCol.TextDisabled);
 
         bool running = phase != Phase.Idle;
         bool recipeOpen = Addon("RecipeNote") != null;
@@ -261,10 +266,9 @@ public sealed unsafe class Plugin : IDalamudPlugin
         // Header
         ImGui.TextColored(accent, "QUICKSYNTH SPAM");
         ImGui.SameLine();
-        ImGui.TextDisabled("v0.1.0");
+        ImGui.TextDisabled(UiVersion);
 
-        ImGui.TextDisabled(
-            "Quick Synthesis batch automation  |  v0.1.0");
+        ImGui.TextDisabled("Quick Synthesis batch automation");
 
         ImGui.Spacing();
         ImGui.Separator();
@@ -277,23 +281,23 @@ public sealed unsafe class Plugin : IDalamudPlugin
         if (phase == Phase.Synthesis)
         {
             connectionStatus = "QUICK SYNTHESIS RUNNING";
-            connectionColor = blue;
+            connectionColor = active;
         }
         else if (phase == Phase.Dialog)
         {
             connectionStatus = "STARTING QUICK SYNTHESIS";
-            connectionColor = blue;
+            connectionColor = active;
         }
         else if (phase == Phase.Return)
         {
             connectionStatus = "RETURNING TO CRAFTING LOG";
-            connectionColor = blue;
+            connectionColor = active;
         }
         else if (phase >= Phase.RepairExit &&
                  phase <= Phase.RepairResume)
         {
             connectionStatus = "SELF-REPAIR IN PROGRESS";
-            connectionColor = blue;
+            connectionColor = active;
         }
         else if (recipeOpen)
         {
@@ -490,7 +494,7 @@ public sealed unsafe class Plugin : IDalamudPlugin
         ImGui.TextColored(accent, "RUN STATUS");
 
         var statusColor = running
-            ? blue
+            ? active
             : status == "Finished"
                 ? accent
                 : status == "Idle"
@@ -513,7 +517,7 @@ public sealed unsafe class Plugin : IDalamudPlugin
 
             ImGui.ProgressBar(
                 (float)progress / target,
-                new Vector2(400f, 21f),
+                new Vector2(MathF.Max(1f, ImGui.GetContentRegionAvail().X), 21f),
                 $"{progress:N0} / {target:N0}");
 
             if (running && batch > 0)
@@ -528,7 +532,7 @@ public sealed unsafe class Plugin : IDalamudPlugin
 
                 ImGui.ProgressBar(
                     (float)currentBatchProgress / batch,
-                    new Vector2(400f, 11f),
+                    new Vector2(MathF.Max(1f, ImGui.GetContentRegionAvail().X), 11f),
                     "");
             }
         }
@@ -544,61 +548,51 @@ public sealed unsafe class Plugin : IDalamudPlugin
         ImGui.Spacing();
 
         // Primary action
+        var actionSize = new Vector2(
+            MathF.Max(1f, ImGui.GetContentRegionAvail().X),
+            ImGui.GetFrameHeight());
+
         if (!running)
         {
-            if (!recipeOpen || config.TotalCount < 1 || displayedCraftable == 0 || !quickSynthAvailable)
-                ImGui.BeginDisabled();
+            bool canStart = recipeOpen && config.TotalCount >= 1 &&
+                            displayedCraftable != 0 && quickSynthAvailable;
+            ImGui.BeginDisabled(!canStart);
+            bool start = ImGui.Button("Start Quick Synthesis", actionSize);
+            ImGui.EndDisabled();
 
-            ImGui.PushStyleColor(
-                ImGuiCol.Button,
-                new Vector4(0.16f, 0.48f, 0.34f, 1f));
-            ImGui.PushStyleColor(
-                ImGuiCol.ButtonHovered,
-                new Vector4(0.20f, 0.60f, 0.42f, 1f));
-            ImGui.PushStyleColor(
-                ImGuiCol.ButtonActive,
-                new Vector4(0.12f, 0.38f, 0.28f, 1f));
-
-            if (ImGui.Button(
-                    "Start Quick Synthesis",
-                    new Vector2(400f, 34f)))
-            {
+            if (start)
                 Start();
-            }
-
-            ImGui.PopStyleColor(3);
-
-            if (!recipeOpen || config.TotalCount < 1 || displayedCraftable == 0 || !quickSynthAvailable)
-                ImGui.EndDisabled();
         }
         else
         {
+            var stopTint = ImGuiColors.DalamudRed;
             ImGui.PushStyleColor(
                 ImGuiCol.Button,
-                new Vector4(0.58f, 0.18f, 0.18f, 1f));
+                Vector4.Lerp(ThemeColor(ImGuiCol.Button), stopTint, 0.45f));
             ImGui.PushStyleColor(
                 ImGuiCol.ButtonHovered,
-                new Vector4(0.72f, 0.22f, 0.22f, 1f));
+                Vector4.Lerp(ThemeColor(ImGuiCol.ButtonHovered), stopTint, 0.45f));
             ImGui.PushStyleColor(
                 ImGuiCol.ButtonActive,
-                new Vector4(0.46f, 0.13f, 0.13f, 1f));
+                Vector4.Lerp(ThemeColor(ImGuiCol.ButtonActive), stopTint, 0.45f));
 
-            if (ImGui.Button(
-                    "Stop crafting",
-                    new Vector2(400f, 34f)))
-            {
-                Stop(true, "Stopped by user");
-            }
-
+            bool stop = ImGui.Button("Stop crafting", actionSize);
             ImGui.PopStyleColor(3);
+
+            if (stop)
+                Stop(true, "Stopped by user");
         }
 
         ImGui.Spacing();
         ImGui.TextDisabled(
             "/qspam  |  Select a recipe in the Crafting Log");
 
+        ImGui.PopTextWrapPos();
         ImGui.End();
     }
+
+    private static Vector4 ThemeColor(ImGuiCol color) =>
+        *ImGui.GetStyleColorVec4(color);
 
     private void Start()
     {

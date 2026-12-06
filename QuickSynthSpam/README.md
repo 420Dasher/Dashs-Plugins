@@ -1,7 +1,7 @@
 # QuickSynthSpam
 
-Version: 0.1.0
-Status: Stable
+Development candidate: 0.1.2.0
+Public stable baseline: 0.1.1.0
 Framework: Dalamud API 15 / .NET 10
 
 QuickSynthSpam automates consecutive Quick Synthesis batches
@@ -106,5 +106,9 @@ dark matter and repair capability are still required.
 
 ## Release channel
 
-The stable plugin is distributed from the main branch.
-Experimental versions may be published to testing.
+QuickSynthSpam uses DashDev's `MainOnly` policy. Development and stable releases use `main`. The public feed's Install, Update and Testing links share the stable ZIP on `main`. Local candidates can be loaded in Dalamud through Dev Plugin Locations.
+
+## Maintenance history
+
+- **0.1.2.0 candidate** — The window shows the assembly version once. It follows the active Dalamud theme and sizes Start, Stop and progress bars to the available width. Stop retains a distinct red tint. Unload during automatic repair is an in-game validation case.
+- **0.1.1.0 stable** — Added the existing approved icon URL to the packaged manifest, restoring the icon in the Installed Plugins list. Artwork and crafting behavior were preserved.
