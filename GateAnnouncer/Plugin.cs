@@ -277,15 +277,8 @@ public sealed class Plugin : IDalamudPlugin
             talkPageTransition = null;
         if (config.Diagnostics)
             Trace($"Keeper {current.Keeper:X} {line} line ({source}): {macro ?? text}");
-        if (line == KeeperLine.Other)
+        if (line == KeeperLine.Other || current.Resolve(now, TimeZoneInfo.Local) is not { } match)
             return;
-        if (current.Resolve(now, TimeZoneInfo.Local) is not { } match)
-        {
-            // A valid Keeper pair can provide evidence of a changed pool even if dispatch rejects it.
-            if (current.FindUpcoming(now, TimeZoneInfo.Local) is { } observation)
-                RecordPredictionObservation(observation.Gate.Key, observation.StartsAt, now, observation.Venue);
-            return;
-        }
 
         var announcement = catalog.Build(match.Gate, match.StartsAt, match.Display, player.ContentId, player.CurrentWorld.RowId);
         var same = pending != null && pending.Character == announcement.Character && pending.World == announcement.World

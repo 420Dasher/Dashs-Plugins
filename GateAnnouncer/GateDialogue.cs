@@ -12,15 +12,15 @@ using Lumina.Text.ReadOnly;
 
 namespace GateAnnouncer;
 
-internal sealed record Gate(uint DictionaryRow, uint Key, uint DialogueChoice, uint NameRow, int[] Slots)
+internal sealed record Gate(uint DictionaryRow, uint Key, uint DialogueChoice, uint NameRow)
 {
     internal static readonly Gate[] All =
     [
-        new(3056, 3, 1, 91, [0]),
-        new(3055, 2, 5, 71, [20]),
-        new(3062, 7, 6, 161, [0, 20, 40]),
-        new(3063, 8, 7, 171, [0, 40]),
-        new(3065, 9, 8, 181, [20, 40]),
+        new(3056, 3, 1, 91),
+        new(3055, 2, 5, 71),
+        new(3062, 7, 6, 161),
+        new(3063, 8, 7, 171),
+        new(3065, 9, 8, 181),
     ];
 }
 
