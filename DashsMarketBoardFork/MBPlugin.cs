@@ -8,9 +8,11 @@ namespace MarketBoardPlugin
   using System.Collections.Generic;
   using System.Diagnostics.CodeAnalysis;
   using System.Globalization;
+  using Dalamud.Bindings.ImGui;
   using Dalamud.Game.Command;
   using Dalamud.Game.Gui.ContextMenu;
   using Dalamud.Game.Text;
+  using Dalamud.Game.Text.SeStringHandling.Payloads;
   using Dalamud.Interface.Windowing;
   using Dalamud.Plugin;
   using Dalamud.Plugin.Services;
@@ -30,12 +32,15 @@ namespace MarketBoardPlugin
   {
     // API 15's AgentGrandCompanySupply does not expose the selected context item as a field.
     private const int GrandCompanySupplyContextItemOffset = 0x54;
+    private const string ContextMenuSearchLabel = "Search in DMBF";
 
     private readonly MarketBoardWindow marketBoardWindow;
 
     private readonly MarketBoardConfigWindow marketBoardConfigWindow;
 
     private readonly MarketBoardShoppingListWindow marketBoardShoppingListWindow;
+
+    private readonly ChatTwoIntegration chatTwoIntegration;
 
     /// <summary>
     /// Gets the window system.
@@ -70,6 +75,7 @@ namespace MarketBoardPlugin
       IPluginLog log,
       IContextMenu contextMenu)
     {
+      ArgumentNullException.ThrowIfNull(pluginInterface);
       this.PluginInterface = pluginInterface;
       this.DataManager = dataManager;
       this.CommandManager = commandManager;
@@ -109,6 +115,7 @@ namespace MarketBoardPlugin
 
       // Set up context menu
       this.ContextMenu.OnMenuOpened += this.OnContextMenuOpened;
+      this.chatTwoIntegration = new ChatTwoIntegration(pluginInterface, framework, log, this.DrawChatTwoItemSearch, this.Config.ContextMenuIntegration);
 
       // Set up number format
       this.NumberFormatInfo.CurrencySymbol = SeIconChar.Gil.ToIconString();
@@ -225,6 +232,12 @@ namespace MarketBoardPlugin
       this.marketBoardConfigWindow.IsOpen = true;
     }
 
+    internal void SetContextMenuIntegration(bool enabled)
+    {
+      this.Config.ContextMenuIntegration = enabled;
+      this.chatTwoIntegration.SetEnabled(enabled);
+    }
+
     /// <summary>
     /// Protected implementation of Dispose pattern.
     /// </summary>
@@ -238,6 +251,8 @@ namespace MarketBoardPlugin
 
       if (disposing)
       {
+        this.chatTwoIntegration.Dispose();
+
         // Save config
         this.PluginInterface.SavePluginConfig(this.Config);
 
@@ -294,8 +309,8 @@ namespace MarketBoardPlugin
 
         args.AddMenuItem(new MenuItem
         {
-          Name = "Search in DMBF",
-          OnClicked = this.GetMenuItemClickedHandler(itemId),
+          Name = ContextMenuSearchLabel,
+          OnClicked = _ => this.OpenContextMenuItem(itemId),
           Prefix = SeIconChar.BoxedLetterM,
           PrefixColor = 48,
           IsEnabled = !item.Value.IsUntradable,
@@ -332,21 +347,48 @@ namespace MarketBoardPlugin
       }
     }
 
-    [SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "Context menu callback should log and continue without breaking the plugin UI.")]
-    private Action<IMenuItemClickedArgs> GetMenuItemClickedHandler(uint itemId)
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "A managed item lookup failure must not interrupt Chat 2's context menu.")]
+    private void DrawChatTwoItemSearch(ItemPayload payload)
     {
-      return (IMenuItemClickedArgs args) =>
+      try
       {
+        var itemId = NormalizeContextItemId(payload.RawItemId);
+        if (itemId == 0 || this.DataManager.Excel.GetSheet<Item>().GetRowOrDefault(itemId) is not { } item)
+        {
+          return;
+        }
+
+        ImGui.BeginDisabled(item.IsUntradable);
         try
         {
-          this.marketBoardWindow.IsOpen = true;
-          this.marketBoardWindow.ChangeSelectedItem(itemId);
+          if (ImGui.Selectable(ContextMenuSearchLabel))
+          {
+            this.OpenContextMenuItem(itemId);
+          }
         }
-        catch (Exception ex)
+        finally
         {
-          this.Log.Error(ex, "Failed on context menu for itemId" + itemId);
+          ImGui.EndDisabled();
         }
-      };
+      }
+      catch (Exception ex)
+      {
+        this.Log.Warning(ex, "DMBF could not resolve the Chat 2 context-menu item.");
+      }
+    }
+
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "Context menu callback should log and continue without breaking the plugin UI.")]
+    private void OpenContextMenuItem(uint itemId)
+    {
+      try
+      {
+        this.marketBoardWindow.IsOpen = true;
+        this.marketBoardWindow.ChangeSelectedItem(itemId);
+      }
+      catch (Exception ex)
+      {
+        this.Log.Error(ex, "DMBF could not open the market search for item {0}.", itemId);
+      }
     }
 
     private void OnOpenMarketBoardCommand(string command, string arguments)

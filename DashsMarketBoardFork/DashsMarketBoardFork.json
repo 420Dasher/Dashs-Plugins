@@ -2,7 +2,7 @@
   "Author": "Dash + AI (original by fmauNeko)",
   "Name": "Dash's Market Board (Fork)",
   "InternalName": "DashsMarketBoardFork",
-  "AssemblyVersion": "0.1.5.1",
+  "AssemblyVersion": "0.1.5.2",
   "DalamudApiLevel": 15,
   "ApplicableVersion": "any",
   "LoadRequiredState": 0,
