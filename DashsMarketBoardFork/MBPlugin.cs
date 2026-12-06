@@ -14,6 +14,7 @@ namespace MarketBoardPlugin
   using Dalamud.Interface.Windowing;
   using Dalamud.Plugin;
   using Dalamud.Plugin.Services;
+  using Dalamud.Utility;
   using FFXIVClientStructs.FFXIV.Client.UI.Agent;
   using Lumina.Excel.Sheets;
 
@@ -27,6 +28,9 @@ namespace MarketBoardPlugin
   [SuppressMessage("ReSharper", "UnusedMember.Global", Justification = "Plugin entry point")]
   public class MBPlugin : IDalamudPlugin
   {
+    // API 15's AgentGrandCompanySupply does not expose the selected context item as a field.
+    private const int GrandCompanySupplyContextItemOffset = 0x54;
+
     private readonly MarketBoardWindow marketBoardWindow;
 
     private readonly MarketBoardConfigWindow marketBoardConfigWindow;
@@ -257,6 +261,13 @@ namespace MarketBoardPlugin
       this.isDisposed = true;
     }
 
+    private static uint NormalizeContextItemId(ulong rawItemId)
+    {
+      // Event item IDs and out-of-range values are not market items.
+      return rawItemId is > 0 and < 2_000_000 ? ItemUtil.GetBaseId((uint)rawItemId).ItemId : 0u;
+    }
+
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "A managed lookup failure must not interrupt the game's context menu.")]
     private void OnContextMenuOpened(IMenuOpenedArgs args)
     {
       if (!this.Config.ContextMenuIntegration)
@@ -264,60 +275,61 @@ namespace MarketBoardPlugin
         return;
       }
 
-      uint itemId;
-
-      if (args.MenuType == ContextMenuType.Inventory)
+      try
       {
-        itemId = (args.Target as MenuTargetInventory)?.TargetItem?.BaseItemId ?? 0u;
-      }
-      else
-      {
-        itemId = this.GetItemIdFromAgent(args.AddonName);
+        var itemId = args.MenuType == ContextMenuType.Inventory
+            ? (args.Target as MenuTargetInventory)?.TargetItem?.BaseItemId ?? 0u
+            : NormalizeContextItemId(this.GetItemIdFromAgent(args.AddonName));
 
         if (itemId == 0u)
         {
-          this.Log.Warning("Failed to get item ID from agent {0}. Attempting hovered item.", args.AddonName ?? "null");
-          itemId = (uint)this.GameGui.HoveredItem % 500000;
+          return;
         }
+
+        var item = this.DataManager.Excel.GetSheet<Item>().GetRowOrDefault(itemId);
+        if (!item.HasValue)
+        {
+          return;
+        }
+
+        args.AddMenuItem(new MenuItem
+        {
+          Name = "Search in DMBF",
+          OnClicked = this.GetMenuItemClickedHandler(itemId),
+          Prefix = SeIconChar.BoxedLetterM,
+          PrefixColor = 48,
+          IsEnabled = !item.Value.IsUntradable,
+        });
       }
-
-      if (itemId == 0u)
+      catch (Exception ex)
       {
-        this.Log.Warning("Failed to get item ID");
-        return;
+        this.Log.Warning(ex, "DMBF could not resolve the context-menu item.");
       }
-
-      var item = this.DataManager.Excel.GetSheet<Item>().GetRowOrDefault(itemId);
-
-      if (!item.HasValue)
-      {
-        this.Log.Warning("Failed to get item data for item ID {0}", itemId);
-        return;
-      }
-
-      args.AddMenuItem(new MenuItem
-      {
-        Name = "Search in DMBF",
-        OnClicked = this.GetMenuItemClickedHandler(itemId),
-        Prefix = SeIconChar.BoxedLetterM,
-        PrefixColor = 48,
-        IsEnabled = !item.Value.IsUntradable,
-      });
     }
 
-    private unsafe uint GetItemIdFromAgent(string? addonName)
+    private unsafe ulong GetItemIdFromAgent(string? addonName)
     {
-      var itemId = addonName switch
+      switch (addonName)
       {
-        "ChatLog" => AgentChatLog.Instance()->ContextItemId,
-        "GatheringNote" => *(uint*)((IntPtr)AgentGatheringNote.Instance() + 0xA0),
-        "GrandCompanySupplyList" => *(uint*)((IntPtr)AgentGrandCompanySupply.Instance() + 0x54),
-        "ItemSearch" => (uint)AgentContext.Instance()->UpdateCheckerParam,
-        "RecipeNote" => AgentRecipeNote.Instance()->ContextMenuResultItemId,
-        _ => 0u,
-      };
-
-      return itemId % 500000;
+        case "ChatLog":
+          var chat = AgentChatLog.Instance();
+          return chat != null ? chat->ContextItemId : 0u;
+        case "GatheringNote":
+          var gathering = AgentGatheringNote.Instance();
+          return gathering != null ? gathering->ContextMenuItemId : 0u;
+        case "GrandCompanySupplyList":
+          var supply = AgentGrandCompanySupply.Instance();
+          return supply != null ? *(uint*)((byte*)supply + GrandCompanySupplyContextItemOffset) : 0u;
+        case "ItemSearch":
+          var search = AgentContext.Instance();
+          var searchItem = search != null ? search->UpdateCheckerParam : 0;
+          return searchItem > 0 ? (ulong)searchItem : 0u;
+        case "RecipeNote":
+          var recipe = AgentRecipeNote.Instance();
+          return recipe != null ? recipe->ContextMenuResultItemId : 0u;
+        default:
+          return this.GameGui.HoveredItem;
+      }
     }
 
     [SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "Context menu callback should log and continue without breaking the plugin UI.")]
