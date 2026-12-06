@@ -40,7 +40,7 @@ namespace MarketBoardPlugin
       ImGui.TextDisabled("DISPLAY & INTERACTION");
       ImGui.Separator();
 
-      this.Checkbox("Context menu integration", "Toggles whether context menu integration is enabled", this.Plugin.Config.ContextMenuIntegration, (v) => this.Plugin.Config.ContextMenuIntegration = v);
+      this.Checkbox("Context menu integration", "Show Search in DMBF in item context menus, including Chat 2 when installed.", this.Plugin.Config.ContextMenuIntegration, this.Plugin.SetContextMenuIntegration);
 
       this.Checkbox("Show gil icon", "Toggles whether the Gil icon is shown", this.Plugin.Config.PriceIconShown, (v) => this.Plugin.Config.PriceIconShown = v);
 
