@@ -180,6 +180,14 @@ internal sealed partial class GateDialogue
     internal Announcement Build(Gate gate, DateTimeOffset start, string display, ulong character, uint world) =>
         new(gate, gateNames[gate.Key], start, display, character, world, entries[3039], entries[gate.DictionaryRow]);
 
+    internal HourlyForecast BuildHourlyForecast(Announcement anchor)
+    {
+        var start = anchor.StartsAt.ToUnixTimeSeconds();
+        var first = Gate.All.First(gate => gate.Key == GatePrediction.Predict(start + GatePrediction.SlotSeconds));
+        var second = Gate.All.First(gate => gate.Key == GatePrediction.Predict(start + GatePrediction.SlotSeconds * 2));
+        return new(anchor, entries[first.DictionaryRow], entries[second.DictionaryRow]);
+    }
+
     internal static string Normalize(string value) =>
         Whitespace().Replace(value.Normalize(NormalizationForm.FormKC).Replace("\u00AD", ""), " ").Trim();
 

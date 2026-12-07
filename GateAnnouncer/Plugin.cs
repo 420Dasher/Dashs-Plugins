@@ -52,6 +52,7 @@ public sealed class Plugin : IDalamudPlugin
     private KeeperConversation? conversation;
     private (KeeperConversation Previous, long Expires)? talkPageTransition;
     private Announcement? pending;
+    private bool pendingCanAnchorForecast;
     private Batch? batch;
     private long nextTalkRead;
     private long lastDetection;
@@ -303,6 +304,7 @@ public sealed class Plugin : IDalamudPlugin
         }
 
         pending = announcement;
+        pendingCanAnchorForecast = announcement.Slot == 0;
         status = announcement.IsResolved ? "Ready to send." : "A required auto-translate entry could not be resolved.";
         Trace($"Matched {announcement.DetectedName} at {match.Display} ({match.StartsAt:O}), venue {match.Venue}; "
             + $"Completion group/row [{announcement.Label.Group}/{announcement.Label.Row}, {announcement.Title.Group}/{announcement.Title.Row}].");
@@ -332,9 +334,7 @@ public sealed class Plugin : IDalamudPlugin
     private HashSet<string>? Selected => config.Destinations.GetValueOrDefault(player.ContentId);
 
     private bool IsAlreadySubmitted(Announcement announcement, string key) =>
-        submittedForPending.Contains(key) || (config.PreventDuplicates && config.RecentSubmissions.Any(sent =>
-            sent.Character == announcement.Character && sent.World == announcement.World && sent.Gate == announcement.Gate.Key
-            && sent.StartsAt == announcement.StartsAt.ToUnixTimeSeconds() && sent.Destination == key));
+        submittedForPending.Contains(key) || (config.PreventDuplicates && config.WasAnnouncementSubmitted(announcement, key));
 
     private List<Destination> ReadDestinations() =>
         client.IsLoggedIn && player.IsLoaded && player.ContentId != 0
@@ -346,6 +346,47 @@ public sealed class Plugin : IDalamudPlugin
     private bool CanUse(Announcement announcement) => InContext && announcement.IsResolved
         && announcement.Character == player.ContentId && announcement.World == player.CurrentWorld.RowId
         && announcement.StartsAt > DateTimeOffset.UtcNow;
+
+    private bool CanUseForecast(Announcement anchor, PredictionValidation.Progress progress) =>
+        pendingCanAnchorForecast && pending == anchor && CanUse(anchor)
+        && HourlyForecast.CanShare(anchor, predictionGameBuild.Value, progress);
+
+    private bool CanUseForecast(Announcement anchor) =>
+        CanUseForecast(anchor, predictionValidation.GetProgress(predictionGameBuild.Value));
+
+    private bool StartForecast(HourlyForecast forecast, HashSet<string> allowed)
+    {
+        var anchor = forecast.Anchor;
+        if (batch != null || !forecast.IsResolved || !CanUseForecast(anchor))
+            return false;
+
+        var destinations = ReadDestinations().Where(destination => destination.Available && IsSelected(destination)
+            && allowed.Contains(destination.Key) && !config.WasForecastSubmitted(anchor, destination.Key)).ToList();
+        if (destinations.Count == 0)
+        {
+            nextDestinationRefresh = 0;
+            return false;
+        }
+
+        var rest = forecast.Build(includeConfirmed: false);
+        var fullHour = forecast.Build(includeConfirmed: true);
+        if (config.DryRun)
+        {
+            var fullCount = destinations.Count(destination => !config.WasAnnouncementSubmitted(anchor, destination.Key));
+            if (fullCount > 0)
+                chat.Print(new XivChatEntry { Type = XivChatType.Echo, Message = fullHour });
+            if (fullCount < destinations.Count)
+                chat.Print(new XivChatEntry { Type = XivChatType.Echo, Message = rest });
+            status = $"Dry run previewed the forecast locally for {destinations.Count} channel(s).";
+            return true;
+        }
+
+        batch = new Batch(anchor, new Queue<Destination>(destinations), rest.Encode(), false,
+            Environment.TickCount64 + 15000, fullHour.Encode());
+        status = $"Sending forecast to {destinations.Count} channel(s)…";
+        Trace($"Hourly forecast confirmed for {string.Join(", ", destinations.Select(destination => destination.Command))}.");
+        return true;
+    }
 
     private void StartBatch(bool automatic)
     {
@@ -403,6 +444,11 @@ public sealed class Plugin : IDalamudPlugin
             CancelBatch("Dispatch cancelled. The announcement or settings changed.");
             return;
         }
+        if (active.IsForecast && !CanUseForecast(active.Announcement))
+        {
+            CancelBatch("Forecast dispatch cancelled because the Keeper notice or prediction validation changed.");
+            return;
+        }
 
         var now = Environment.TickCount64;
         if (!NativeChat.IsReady())
@@ -415,7 +461,8 @@ public sealed class Plugin : IDalamudPlugin
         var expected = active.Remaining.Dequeue();
         var current = ReadDestinations().Find(destination => destination.Key == expected.Key);
         if (current is not { Available: true } || current.Route != expected.Route || !IsSelected(current)
-            || IsAlreadySubmitted(active.Announcement, current.Key))
+            || (active.IsForecast ? config.WasForecastSubmitted(active.Announcement, current.Key)
+                : IsAlreadySubmitted(active.Announcement, current.Key)))
         {
             active.Skipped++;
             Trace($"Skipped {expected.Command} because the destination changed, became unavailable or was already submitted.");
@@ -427,18 +474,17 @@ public sealed class Plugin : IDalamudPlugin
             active.ChatReadyDeadline = now + 15000;
             try
             {
+                var announcement = active.Announcement;
+                var payload = active.PayloadFor(config, current.Key);
                 var submittedAt = Environment.TickCount64;
-                NativeChat.Submit(current.Command, active.Payload);
+                NativeChat.Submit(current.Command, payload);
                 active.Submitted++;
                 active.FirstSubmittedAt ??= submittedAt;
                 active.LastSubmittedAt = submittedAt;
-                submittedForPending.Add(current.Key);
-                var announcement = active.Announcement;
-                config.RecentSubmissions.RemoveAll(sent => sent.StartsAt <= DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-                config.RecentSubmissions.Add(new(announcement.Character, announcement.World,
-                    announcement.StartsAt.ToUnixTimeSeconds(), announcement.Gate.Key, current.Key));
+                RecordSubmission(announcement, current.Key, active.IsForecast);
                 Save();
-                Trace($"Submitted to {current.Command} through native chat input.");
+                Trace(active.IsForecast ? $"Submitted hourly forecast to {current.Command} through native chat input."
+                    : $"Submitted to {current.Command} through native chat input.");
             }
             catch (Exception ex)
             {
@@ -449,13 +495,29 @@ public sealed class Plugin : IDalamudPlugin
 
         if (active.Remaining.Count == 0)
         {
-            status = BatchSummary(active) + ".";
+            status = (active.IsForecast ? "Forecast. " : "") + BatchSummary(active) + ".";
             if (config.Diagnostics && active.FirstSubmittedAt is { } first)
                 Trace($"{status} First-to-last native submission: {active.LastSubmittedAt - first} ms.");
             else
                 Trace(status);
             batch = null;
         }
+    }
+
+    private void RecordSubmission(Announcement announcement, string destination, bool forecast)
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var start = announcement.StartsAt.ToUnixTimeSeconds();
+        if (forecast)
+        {
+            config.RecentForecasts.RemoveAll(sent => sent.HourStart + 3600 <= now);
+            config.RecentForecasts.Add(new(announcement.Character, announcement.World, start, destination));
+            return;
+        }
+
+        submittedForPending.Add(destination);
+        config.RecentSubmissions.RemoveAll(sent => sent.StartsAt <= now);
+        config.RecentSubmissions.Add(new(announcement.Character, announcement.World, start, announcement.Gate.Key, destination));
     }
 
     private unsafe void UpdateCrossWorldLinkshells()
@@ -613,6 +675,7 @@ public sealed class Plugin : IDalamudPlugin
 
     private void OnTerritoryChanged(uint territory)
     {
+        pendingCanAnchorForecast = false;
         CloseOwnedCrossWorldPanel();
         crossWorldZoneRecoveryPending = ShouldRecheckCrossWorldAfterZone(territory, config.GoldSaucerOnly);
         if (crossWorldZoneRecoveryPending)
@@ -680,11 +743,13 @@ public sealed class Plugin : IDalamudPlugin
     }
 
     private sealed class Batch(Announcement announcement, Queue<Destination> remaining, byte[] payload,
-        bool automatic, long readyDeadline)
+        bool automatic, long readyDeadline, byte[]? payloadWithConfirmed = null)
     {
         internal Announcement Announcement { get; } = announcement;
         internal Queue<Destination> Remaining { get; } = remaining;
-        internal byte[] Payload { get; } = payload;
+        internal bool IsForecast => payloadWithConfirmed != null;
+        internal byte[] PayloadFor(Configuration settings, string key) =>
+            payloadWithConfirmed is { } full && !settings.WasAnnouncementSubmitted(Announcement, key) ? full : payload;
         internal bool Automatic { get; } = automatic;
         internal long ChatReadyDeadline { get; set; } = readyDeadline;
         internal long? FirstSubmittedAt { get; set; }
@@ -696,10 +761,13 @@ public sealed class Plugin : IDalamudPlugin
 
     private sealed class MainWindow : Window
     {
+        private const string ForecastPopup = "Hourly GATE forecast";
         private readonly Plugin plugin;
         private readonly Lazy<Dictionary<uint, string>> scheduleNames;
         private PredictionValidation.Progress validationProgress;
         private long nextValidationRead;
+        private HourlyForecast? forecastPreview;
+        private readonly HashSet<string> forecastChannels = [];
 
         internal MainWindow(Plugin plugin)
             : base($"GateAnnouncer {typeof(Plugin).Assembly.GetName().Version}###GateAnnouncer")
@@ -757,6 +825,7 @@ public sealed class Plugin : IDalamudPlugin
             if (ImGui.Button(label, new Vector2(-1, 0)))
                 plugin.StartBatch(automatic: false);
             ImGui.EndDisabled();
+            DrawForecastControls(announcement, selected);
 
             var expired = announcement != null && announcement.StartsAt <= DateTimeOffset.UtcNow;
             ImGui.TextWrapped(plugin.status);
@@ -779,7 +848,7 @@ public sealed class Plugin : IDalamudPlugin
                 DrawSchedule();
         }
 
-        private void DrawSchedule()
+        private PredictionValidation.Progress ReadValidationProgress()
         {
             var ticks = Environment.TickCount64;
             if (ticks >= nextValidationRead)
@@ -787,7 +856,103 @@ public sealed class Plugin : IDalamudPlugin
                 validationProgress = plugin.predictionValidation.GetProgress(plugin.predictionGameBuild.Value);
                 nextValidationRead = ticks + 1000;
             }
-            var progress = validationProgress;
+            return validationProgress;
+        }
+
+        private void DrawForecastControls(Announcement? announcement, List<Destination> selected)
+        {
+            if (announcement is { Slot: 0 } anchor && plugin.pendingCanAnchorForecast && plugin.CanUse(anchor))
+            {
+                var validated = plugin.CanUseForecast(anchor, ReadValidationProgress());
+                ImGui.BeginDisabled(!validated || plugin.batch != null || selected.Count == 0);
+                if (ImGui.Button("Send rest of hour", new Vector2(-1, 0)) && plugin.CanUseForecast(anchor))
+                {
+                    forecastPreview = plugin.dialogue!.BuildHourlyForecast(anchor);
+                    forecastChannels.Clear();
+                    foreach (var destination in selected)
+                        if (destination.Available && !plugin.config.WasForecastSubmitted(anchor, destination.Key))
+                            forecastChannels.Add(destination.Key);
+                    ImGui.OpenPopup(ForecastPopup);
+                }
+                ImGui.EndDisabled();
+                if (!validated)
+                    ImGui.TextWrapped("Forecast sharing requires a validated prediction model for this game build.");
+            }
+
+            ImGui.SetNextWindowSizeConstraints(new Vector2(365, 0), new Vector2(540, float.MaxValue));
+            if (!ImGui.BeginPopupModal(ForecastPopup, ImGuiWindowFlags.AlwaysAutoResize))
+                return;
+
+            if (forecastPreview is { } preview)
+                DrawForecastPopup(preview, selected);
+            ImGui.EndPopup();
+        }
+
+        private void DrawForecastPopup(HourlyForecast preview, List<Destination> selected)
+        {
+            var anchor = preview.Anchor;
+            var canShare = preview.IsResolved && plugin.CanUseForecast(anchor, ReadValidationProgress());
+            if (!preview.IsResolved)
+                ImGui.TextWrapped("A required auto-translate entry could not be resolved.");
+            else if (!canShare)
+                ImGui.TextWrapped("This forecast is no longer available. Speak to a GATE Keeper for a fresh notice.");
+
+            var countWithConfirmed = 0;
+            var countRemaining = 0;
+            foreach (var destination in selected)
+            {
+                var alreadySent = plugin.config.WasForecastSubmitted(anchor, destination.Key);
+                var eligible = canShare && destination.Available && !alreadySent;
+                var includeConfirmed = !plugin.config.WasAnnouncementSubmitted(anchor, destination.Key);
+                var enabledForSend = eligible && forecastChannels.Contains(destination.Key);
+                ImGui.PushID(destination.Command);
+                ImGui.BeginDisabled(!eligible);
+                if (ImGui.Checkbox($"{destination.Name} ({destination.Command})", ref enabledForSend))
+                {
+                    if (enabledForSend)
+                        forecastChannels.Add(destination.Key);
+                    else
+                        forecastChannels.Remove(destination.Key);
+                }
+                ImGui.EndDisabled();
+                ImGui.SameLine();
+                ImGui.TextDisabled(alreadySent ? "Forecast already sent" : !destination.Available ? "Unavailable"
+                    : includeConfirmed ? "Includes confirmed :00" : "Forecast only");
+                ImGui.PopID();
+
+                if (!enabledForSend)
+                    continue;
+                if (includeConfirmed)
+                    countWithConfirmed++;
+                else
+                    countRemaining++;
+            }
+
+            if (countWithConfirmed > 0)
+                ImGui.TextWrapped(preview.Preview(includeConfirmed: true));
+            if (countRemaining > 0)
+                ImGui.TextWrapped(preview.Preview(includeConfirmed: false));
+
+            var count = countWithConfirmed + countRemaining;
+            ImGui.BeginDisabled(count == 0 || plugin.batch != null);
+            if (ImGui.Button(plugin.config.DryRun ? "Preview in local chat" : $"Send forecast to {count} channel(s)")
+                && plugin.StartForecast(preview, forecastChannels))
+            {
+                forecastPreview = null;
+                ImGui.CloseCurrentPopup();
+            }
+            ImGui.EndDisabled();
+            ImGui.SameLine();
+            if (ImGui.Button("Cancel"))
+            {
+                forecastPreview = null;
+                ImGui.CloseCurrentPopup();
+            }
+        }
+
+        private void DrawSchedule()
+        {
+            var progress = ReadValidationProgress();
             ImGui.TextWrapped($"{progress.Observed} / {GatePrediction.ValidationTarget} unique Keeper observations. "
                 + $"{progress.Matched} matched, {progress.Mismatched} differed. {progress.Covered} / 9 combinations matched.");
             if (progress.Mismatched > 0)
