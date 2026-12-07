@@ -53,16 +53,20 @@ internal sealed record ForecastPreview(ForecastMode Mode, ulong Character, uint 
         approved.Length > 0 && approved.All(slot => slot.StartsAt > now)
         && approved.SequenceEqual(SlotsFor(settings, key, now));
 
-    internal string SlotLabel(ForecastSlot slot)
+    internal bool IsKeeperConfirmed(ForecastSlot slot, Configuration settings, Announcement? pending)
     {
-        var time = DateTimeOffset.FromUnixTimeSeconds(slot.StartsAt);
         if (Mode == ForecastMode.Hourly)
-            return time.ToString(":mm", CultureInfo.InvariantCulture);
+            return slot.Confirmed;
+        if (pending != null && pending.Character == Character && pending.World == World
+            && pending.StartsAt.ToUnixTimeSeconds() == slot.StartsAt)
+            return pending.Gate.Key == slot.Gate;
 
-        var label = time.ToString("HH:mm", CultureInfo.InvariantCulture);
-        var date = DateTimeOffset.FromUnixTimeSeconds(Slots[0].StartsAt).Date;
-        return time.Date == date ? label : $"{label} ({time.ToString("d MMM", CultureInfo.InvariantCulture)})";
+        return settings.RecentSubmissions.Any(sent => sent.Character == Character && sent.World == World
+            && sent.StartsAt == slot.StartsAt && sent.Gate == slot.Gate);
     }
+
+    private static string SlotLabel(ForecastSlot slot) =>
+        DateTimeOffset.FromUnixTimeSeconds(slot.StartsAt).ToString(":mm", CultureInfo.InvariantCulture);
 
     internal SeString Build(ForecastSlot[] slots, Func<uint, DictionaryEntry> title)
     {
@@ -81,26 +85,23 @@ internal sealed record ForecastPreview(ForecastMode Mode, ulong Character, uint 
 
     private IEnumerable<(string Text, uint? Gate)> MessageParts(ForecastSlot[] slots)
     {
-        if (Mode == ForecastMode.Upcoming)
-            yield return ("Gold Saucer forecast (UTC) — ", null);
-        else
-            yield return ("Here's what's coming up at the Gold Saucer this hour! ", null);
-
-        var needsForecastLabel = Mode == ForecastMode.Hourly;
-        for (var index = 0; index < slots.Length; index++)
+        var firstPrediction = 0;
+        if (Mode == ForecastMode.Hourly && slots.Length > 0 && slots[0].Confirmed)
+        {
+            yield return ($"Next GATE at {SlotLabel(slots[0])} — ", slots[0].Gate);
+            firstPrediction = 1;
+        }
+        if (firstPrediction < slots.Length)
+        {
+            var heading = Mode == ForecastMode.Upcoming ? "Next GATEs (forecast) — "
+                : firstPrediction == 0 ? "Gold Saucer forecast: " : ". Forecast for the rest of the hour: ";
+            yield return (heading, null);
+        }
+        for (var index = firstPrediction; index < slots.Length; index++)
         {
             var slot = slots[index];
-            var prefix = index == 0 ? "" : ", then ";
-            if (slot.Confirmed)
-                prefix = "Keeper confirmed ";
-            else if (needsForecastLabel)
-            {
-                prefix = "Forecast ";
-                needsForecastLabel = false;
-            }
-            yield return ($"{prefix}{SlotLabel(slot)} — ", slot.Gate);
-            if (slot.Confirmed)
-                yield return (". ", null);
+            yield return (index == firstPrediction ? "" : ", then ", slot.Gate);
+            yield return ($" at {SlotLabel(slot)}", null);
         }
         yield return (".", null);
     }

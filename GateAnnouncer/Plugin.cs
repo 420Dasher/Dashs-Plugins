@@ -939,7 +939,7 @@ public sealed class Plugin : IDalamudPlugin
             foreach (var slot in preview.Slots)
             {
                 var start = DateTimeOffset.FromUnixTimeSeconds(slot.StartsAt).ToLocalTime();
-                var source = slot.Confirmed ? "Keeper confirmed" : "Predicted";
+                var source = preview.IsKeeperConfirmed(slot, plugin.config, plugin.pending) ? "Keeper confirmed" : "Predicted";
                 ImGui.TextWrapped($"{start:g} ({start:zzz}) · {ForecastName(slot.Gate)} · {source}{(slot.StartsAt <= now ? " · Started" : "")}");
             }
 
