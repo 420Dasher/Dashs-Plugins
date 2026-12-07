@@ -2,10 +2,10 @@
   "Author": "Dash + AI",
   "Name": "GateAnnouncer",
   "InternalName": "GateAnnouncer",
-  "AssemblyVersion": "0.0.15.0",
-  "Description": "Preview and share the next Gold Saucer GATE after speaking to a GATE Keeper.",
-  "Punchline": "Announce the next GATE from the Keeper's dialogue.",
+  "AssemblyVersion": "0.1.0.0",
+  "Description": "Share Keeper-confirmed Gold Saucer GATE announcements and manually preview and send Hourly or Upcoming GATEs forecasts.",
+  "Punchline": "Keeper-confirmed GATE announcements and manual forecasts.",
   "ApplicableVersion": "any",
   "DalamudApiLevel": 15,
-  "Tags": ["gold saucer", "gate", "chat"]
+  "Tags": ["gold saucer", "gate", "chat", "forecast", "schedule"]
 }

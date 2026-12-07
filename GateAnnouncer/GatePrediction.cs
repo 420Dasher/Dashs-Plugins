@@ -5,7 +5,6 @@ namespace GateAnnouncer;
 internal static class GatePrediction
 {
     internal const int SlotSeconds = 1200;
-    internal const int ValidationTarget = 60;
     internal const string Revision = "7.4-pools-e3cecea";
     private static readonly (uint Gate, uint Weight)[][] Pools =
     [

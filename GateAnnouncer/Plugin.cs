@@ -90,7 +90,6 @@ public sealed class Plugin : IDalamudPlugin
         this.targets = targets;
 
         config = pluginInterface.GetPluginConfig() as Configuration ?? new Configuration();
-        predictionValidation = new(Path.Combine(pluginInterface.GetPluginConfigDirectory(), "gate-observations.json"), log);
         predictionGameBuild = new(() => data.GameData.Repositories.TryGetValue("ffxiv", out var game)
             ? game.Version ?? "unknown" : "unknown");
         forecastTitles = new(() => GateDialogue.ReadForecastTitles(data, client.ClientLanguage));
@@ -101,6 +100,7 @@ public sealed class Plugin : IDalamudPlugin
 
         window = new MainWindow(this);
         windows.AddWindow(window);
+        predictionValidation = new(Path.Combine(pluginInterface.GetPluginConfigDirectory(), "gate-observations.json"), log);
         commands.AddHandler(Command, new CommandInfo((_, _) => OpenWindow()) { HelpMessage = "Open GateAnnouncer." });
         pluginInterface.UiBuilder.Draw += windows.Draw;
         pluginInterface.UiBuilder.OpenMainUi += OpenWindow;
@@ -382,7 +382,7 @@ public sealed class Plugin : IDalamudPlugin
         && preview.World == player.CurrentWorld.RowId && preview.GameBuild == predictionGameBuild.Value
         && (preview.Mode == ForecastMode.Hourly
             ? preview.LiveAnchor is { } anchor && CanUseForecast(anchor, progress)
-            : HourlyForecast.ModelIsValidated(preview.GameBuild, progress));
+            : PredictionCompatibility.SharingBlock(preview.GameBuild, progress) == null);
 
     private DictionaryEntry ForecastTitle(uint key) => forecastTitles.Value[key];
 
@@ -519,13 +519,22 @@ public sealed class Plugin : IDalamudPlugin
                 active.Submitted++;
                 active.FirstSubmittedAt ??= submittedAt;
                 active.LastSubmittedAt = submittedAt;
+                Trace(active.Forecast != null ? $"Submitted forecast to {current.Command} through native chat input."
+                    : $"Submitted to {current.Command} through native chat input.");
                 if (active.Forecast is { } sentForecast)
                     config.RememberForecast(sentForecast, current.Key, target.Slots!, utcNow);
                 else
                     RecordSubmission(active.Announcement!, current.Key);
-                Save();
-                Trace(active.Forecast != null ? $"Submitted forecast to {current.Command} through native chat input."
-                    : $"Submitted to {current.Command} through native chat input.");
+                try
+                {
+                    Save();
+                    active.HistorySaveFailed = false;
+                }
+                catch (Exception ex)
+                {
+                    active.HistorySaveFailed = true;
+                    log.Error(ex, $"GateAnnouncer submitted to {current.Command}, but could not save announcement history.");
+                }
             }
             catch (Exception ex)
             {
@@ -696,7 +705,8 @@ public sealed class Plugin : IDalamudPlugin
     }
 
     private static string BatchSummary(Batch active) =>
-        $"Submitted {active.Submitted}, skipped {active.Skipped}, failed {active.Failed}";
+        $"Submitted {active.Submitted}, skipped {active.Skipped}, failed {active.Failed}"
+        + (active.HistorySaveFailed ? ". History could not be saved" : "");
 
     private void CancelBatch(string reason)
     {
@@ -775,6 +785,7 @@ public sealed class Plugin : IDalamudPlugin
         pluginInterface.UiBuilder.Draw -= windows.Draw;
         commands.RemoveHandler(Command);
         windows.RemoveAllWindows();
+        predictionValidation.Dispose();
     }
 
     private sealed record ForecastDelivery(Destination Destination, ForecastSlot[] Slots);
@@ -793,6 +804,7 @@ public sealed class Plugin : IDalamudPlugin
         internal int Submitted { get; set; }
         internal int Skipped { get; set; }
         internal int Failed { get; set; }
+        internal bool HistorySaveFailed { get; set; }
     }
 
     private sealed class MainWindow : Window
@@ -982,8 +994,8 @@ public sealed class Plugin : IDalamudPlugin
             if (!isFresh)
                 ImGui.TextWrapped(preview.Mode == ForecastMode.Hourly ? "This hour has started. The forecast is available for review."
                     : "A slot has started. Refresh the preview to see the next three.");
-            else if (!HourlyForecast.ModelIsValidated(preview.GameBuild, progress))
-                ImGui.TextWrapped("Sharing requires a validated prediction model for this game build.");
+            else if (PredictionCompatibility.SharingBlock(preview.GameBuild, progress) is { } block)
+                ImGui.TextWrapped(block);
             else if (!canShare)
                 ImGui.TextWrapped(preview.Mode == ForecastMode.Hourly ? "Sharing requires a fresh Keeper notice for the upcoming :00 GATE."
                     : "Sharing is unavailable in the current game state. Refresh after changing areas.");
@@ -1029,6 +1041,8 @@ public sealed class Plugin : IDalamudPlugin
                 ImGui.TextWrapped("Keeper dialogue differs from the prediction for this game build.");
             if (progress.Conflicting > 0)
                 ImGui.TextDisabled($"Conflicting Keeper readings excluded: {progress.Conflicting}");
+            if (progress.DriftDetected || progress.HistoryUnavailable)
+                ImGui.TextWrapped(PredictionCompatibility.SharingBlock(plugin.predictionGameBuild.Value, progress) ?? "");
 
             var names = scheduleNames.Value;
             if (ImGui.TreeNode("GATE filters"))
@@ -1084,7 +1098,7 @@ public sealed class Plugin : IDalamudPlugin
                 ImGui.TextWrapped("Preview unavailable because a required dictionary entry is missing.");
             }
 
-            if (ImGui.TreeNode("Verify auto-translate entries"))
+            if (plugin.config.Diagnostics && ImGui.TreeNode("Verify auto-translate entries"))
             {
                 DrawEntry(announcement.Label, "GATE");
                 DrawEntry(announcement.Title, "GATE name");
@@ -1099,12 +1113,10 @@ public sealed class Plugin : IDalamudPlugin
             ImGui.PopStyleColor();
         }
 
-        private void DrawEntry(DictionaryEntry entry, string label)
+        private static void DrawEntry(DictionaryEntry entry, string label)
         {
             var status = entry.Text == null ? $"Unresolved · {label}" : $"Resolved · {entry.Text}";
-            if (plugin.config.Diagnostics)
-                status += $" · Completion row {entry.Row}, group {entry.Group}, key {entry.Key}";
-            ImGui.TextWrapped(status);
+            ImGui.TextWrapped($"{status} · Completion row {entry.Row}, group {entry.Group}, key {entry.Key}");
         }
 
         private static string SendButtonLabel(bool dryRun, int eligible, int selected)
