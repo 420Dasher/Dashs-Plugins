@@ -193,11 +193,11 @@
   "Name": "GateAnnouncer",
   "InternalName": "GateAnnouncer",
   "AssemblyVersion": "0.0.0.0",
-  "TestingAssemblyVersion": "0.0.12.0",
+  "TestingAssemblyVersion": "0.0.13.0",
   "Description": "Preview and share the next Gold Saucer GATE after speaking to a GATE Keeper.",
   "Punchline": "Announce the next GATE from the Keeper's dialogue.",
   "Changelog": "Initial testing-only build.",
-  "TestingChangelog": "DEV12: Add a manual hourly forecast with destination preview, per-channel confirmation and independent duplicate protection.",
+  "TestingChangelog": "DEV13: Keep the hourly forecast preview and channel history available after :00 while preserving the forecast send cutoff.",
   "ApplicableVersion": "any",
   "Tags": [
     "gold saucer",
@@ -216,6 +216,6 @@
   "DownloadLinkInstall": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/testing/plugins/GateAnnouncer/latest.zip",
   "DownloadLinkUpdate": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/testing/plugins/GateAnnouncer/latest.zip",
   "DownloadLinkTesting": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/testing/plugins/GateAnnouncer/latest.zip",
-  "LastUpdate": 1796615798
+  "LastUpdate": 1796616576
 }
 ]
