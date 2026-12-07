@@ -192,11 +192,11 @@
   "Author": "Dash + AI",
   "Name": "GateAnnouncer",
   "InternalName": "GateAnnouncer",
-  "AssemblyVersion": "0.0.0.0",
+  "AssemblyVersion": "0.1.0.0",
   "TestingAssemblyVersion": "0.1.0.0",
   "Description": "Share Keeper-confirmed Gold Saucer GATE announcements and manually preview and send Hourly or Upcoming GATEs forecasts.",
   "Punchline": "Keeper-confirmed GATE announcements and manual forecasts.",
-  "Changelog": "Initial testing-only build.",
+  "Changelog": "On the approved game build, manually share Hourly and Upcoming GATEs forecasts without collecting 60 local observations. Keeper comparisons continue and pause sharing on a mismatch. Prediction history now retries failed writes and preserves mismatch protection across reloads. GATE prediction follows rooroodev's MIT-licensed scheduling research (github.com/rooroodev/ffxivgateschedule).",
   "TestingChangelog": "On the approved game build, manually share Hourly and Upcoming GATEs forecasts without collecting 60 local observations. Keeper comparisons continue and pause sharing on a mismatch. Prediction history now retries failed writes and preserves mismatch protection across reloads. GATE prediction follows rooroodev's MIT-licensed scheduling research (github.com/rooroodev/ffxivgateschedule).",
   "ApplicableVersion": "any",
   "Tags": ["gold saucer","gate","chat","forecast","schedule"],
@@ -208,10 +208,10 @@
   "LoadPriority": 0,
   "AcceptsFeedback": true,
   "IsHide": false,
-  "IsTestingExclusive": true,
-  "DownloadLinkInstall": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/testing/plugins/GateAnnouncer/latest.zip",
-  "DownloadLinkUpdate": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/testing/plugins/GateAnnouncer/latest.zip",
+  "IsTestingExclusive": false,
+  "DownloadLinkInstall": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/main/plugins/GateAnnouncer/latest.zip",
+  "DownloadLinkUpdate": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/main/plugins/GateAnnouncer/latest.zip",
   "DownloadLinkTesting": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/testing/plugins/GateAnnouncer/latest.zip",
-  "LastUpdate": 1796653476
+  "LastUpdate": 1796654438
 }
 ]
