@@ -52,7 +52,7 @@ public sealed class Plugin : IDalamudPlugin
     private KeeperConversation? conversation;
     private (KeeperConversation Previous, long Expires)? talkPageTransition;
     private Announcement? pending;
-    private bool pendingCanAnchorForecast;
+    private Announcement? forecastAnchor;
     private Batch? batch;
     private long nextTalkRead;
     private long lastDetection;
@@ -304,7 +304,8 @@ public sealed class Plugin : IDalamudPlugin
         }
 
         pending = announcement;
-        pendingCanAnchorForecast = announcement.Slot == 0;
+        if (announcement.Slot == 0)
+            forecastAnchor = announcement;
         status = announcement.IsResolved ? "Ready to send." : "A required auto-translate entry could not be resolved.";
         Trace($"Matched {announcement.DetectedName} at {match.Display} ({match.StartsAt:O}), venue {match.Venue}; "
             + $"Completion group/row [{announcement.Label.Group}/{announcement.Label.Row}, {announcement.Title.Group}/{announcement.Title.Row}].");
@@ -343,12 +344,17 @@ public sealed class Plugin : IDalamudPlugin
 
     private bool IsSelected(Destination destination) => Selected?.Contains(destination.Key) == true;
 
-    private bool CanUse(Announcement announcement) => InContext && announcement.IsResolved
-        && announcement.Character == player.ContentId && announcement.World == player.CurrentWorld.RowId
+    private bool CanUse(Announcement announcement) => InAnnouncementContext(announcement) && announcement.IsResolved
         && announcement.StartsAt > DateTimeOffset.UtcNow;
 
+    private bool InAnnouncementContext(Announcement announcement) => InContext
+        && announcement.Character == player.ContentId && announcement.World == player.CurrentWorld.RowId;
+
+    private bool CanReviewForecast(Announcement anchor) => forecastAnchor == anchor && InAnnouncementContext(anchor)
+        && HourlyForecast.IsReviewWindowOpen(anchor, DateTimeOffset.UtcNow);
+
     private bool CanUseForecast(Announcement anchor, PredictionValidation.Progress progress) =>
-        pendingCanAnchorForecast && pending == anchor && CanUse(anchor)
+        forecastAnchor == anchor && pending == anchor && CanUse(anchor)
         && HourlyForecast.CanShare(anchor, predictionGameBuild.Value, progress);
 
     private bool CanUseForecast(Announcement anchor) =>
@@ -675,7 +681,7 @@ public sealed class Plugin : IDalamudPlugin
 
     private void OnTerritoryChanged(uint territory)
     {
-        pendingCanAnchorForecast = false;
+        forecastAnchor = null;
         CloseOwnedCrossWorldPanel();
         crossWorldZoneRecoveryPending = ShouldRecheckCrossWorldAfterZone(territory, config.GoldSaucerOnly);
         if (crossWorldZoneRecoveryPending)
@@ -825,7 +831,7 @@ public sealed class Plugin : IDalamudPlugin
             if (ImGui.Button(label, new Vector2(-1, 0)))
                 plugin.StartBatch(automatic: false);
             ImGui.EndDisabled();
-            DrawForecastControls(announcement, selected);
+            DrawForecastControls(selected);
 
             var expired = announcement != null && announcement.StartsAt <= DateTimeOffset.UtcNow;
             ImGui.TextWrapped(plugin.status);
@@ -859,13 +865,15 @@ public sealed class Plugin : IDalamudPlugin
             return validationProgress;
         }
 
-        private void DrawForecastControls(Announcement? announcement, List<Destination> selected)
+        private void DrawForecastControls(List<Destination> selected)
         {
-            if (announcement is { Slot: 0 } anchor && plugin.pendingCanAnchorForecast && plugin.CanUse(anchor))
+            if (plugin.forecastAnchor is { } anchor && plugin.CanReviewForecast(anchor))
             {
+                var expired = anchor.StartsAt <= DateTimeOffset.UtcNow;
                 var validated = plugin.CanUseForecast(anchor, ReadValidationProgress());
-                ImGui.BeginDisabled(!validated || plugin.batch != null || selected.Count == 0);
-                if (ImGui.Button("Send rest of hour", new Vector2(-1, 0)) && plugin.CanUseForecast(anchor))
+                ImGui.BeginDisabled(!expired && (!validated || plugin.batch != null || selected.Count == 0));
+                if (ImGui.Button(expired ? "Review hourly forecast" : "Send rest of hour", new Vector2(-1, 0))
+                    && plugin.CanReviewForecast(anchor))
                 {
                     forecastPreview = plugin.dialogue!.BuildHourlyForecast(anchor);
                     forecastChannels.Clear();
@@ -875,7 +883,7 @@ public sealed class Plugin : IDalamudPlugin
                     ImGui.OpenPopup(ForecastPopup);
                 }
                 ImGui.EndDisabled();
-                if (!validated)
+                if (!expired && !validated)
                     ImGui.TextWrapped("Forecast sharing requires a validated prediction model for this game build.");
             }
 
@@ -891,9 +899,19 @@ public sealed class Plugin : IDalamudPlugin
         private void DrawForecastPopup(HourlyForecast preview, List<Destination> selected)
         {
             var anchor = preview.Anchor;
+            if (!plugin.CanReviewForecast(anchor))
+            {
+                ImGui.TextWrapped("This forecast belongs to an earlier hour or a different game context.");
+                DrawForecastCloseButton("Close");
+                return;
+            }
+
+            var expired = anchor.StartsAt <= DateTimeOffset.UtcNow;
             var canShare = preview.IsResolved && plugin.CanUseForecast(anchor, ReadValidationProgress());
             if (!preview.IsResolved)
                 ImGui.TextWrapped("A required auto-translate entry could not be resolved.");
+            else if (expired)
+                ImGui.TextWrapped("The :00 GATE has started. You can still review the forecast and its destinations.");
             else if (!canShare)
                 ImGui.TextWrapped("This forecast is no longer available. Speak to a GATE Keeper for a fresh notice.");
 
@@ -916,8 +934,8 @@ public sealed class Plugin : IDalamudPlugin
                 }
                 ImGui.EndDisabled();
                 ImGui.SameLine();
-                ImGui.TextDisabled(alreadySent ? "Forecast already sent" : !destination.Available ? "Unavailable"
-                    : includeConfirmed ? "Includes confirmed :00" : "Forecast only");
+                ImGui.TextDisabled(alreadySent ? "Forecast already sent" : expired ? "Unsent"
+                    : !destination.Available ? "Unavailable" : includeConfirmed ? "Includes confirmed :00" : "Forecast only");
                 ImGui.PopID();
 
                 if (!enabledForSend)
@@ -928,9 +946,9 @@ public sealed class Plugin : IDalamudPlugin
                     countRemaining++;
             }
 
-            if (countWithConfirmed > 0)
+            if (preview.IsResolved && (expired || countWithConfirmed > 0))
                 ImGui.TextWrapped(preview.Preview(includeConfirmed: true));
-            if (countRemaining > 0)
+            if (preview.IsResolved && (expired || countRemaining > 0))
                 ImGui.TextWrapped(preview.Preview(includeConfirmed: false));
 
             var count = countWithConfirmed + countRemaining;
@@ -943,7 +961,12 @@ public sealed class Plugin : IDalamudPlugin
             }
             ImGui.EndDisabled();
             ImGui.SameLine();
-            if (ImGui.Button("Cancel"))
+            DrawForecastCloseButton(expired ? "Close" : "Cancel");
+        }
+
+        private void DrawForecastCloseButton(string label)
+        {
+            if (ImGui.Button(label))
             {
                 forecastPreview = null;
                 ImGui.CloseCurrentPopup();

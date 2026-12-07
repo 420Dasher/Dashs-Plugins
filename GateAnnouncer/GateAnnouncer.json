@@ -2,7 +2,7 @@
   "Author": "Dash + AI",
   "Name": "GateAnnouncer",
   "InternalName": "GateAnnouncer",
-  "AssemblyVersion": "0.0.12.0",
+  "AssemblyVersion": "0.0.13.0",
   "Description": "Preview and share the next Gold Saucer GATE after speaking to a GATE Keeper.",
   "Punchline": "Announce the next GATE from the Keeper's dialogue.",
   "ApplicableVersion": "any",

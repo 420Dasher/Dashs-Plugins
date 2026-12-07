@@ -11,6 +11,9 @@ internal sealed record HourlyForecast(Announcement Anchor, DictionaryEntry AtTwe
 
     internal bool IsResolved => AtTwenty.Text != null && AtForty.Text != null;
 
+    internal static bool IsReviewWindowOpen(Announcement anchor, DateTimeOffset now) =>
+        anchor.IsResolved && anchor.Slot == 0 && now < anchor.StartsAt.AddHours(1);
+
     internal static bool CanShare(Announcement anchor, string build, PredictionValidation.Progress progress) =>
         anchor.IsResolved && anchor.Slot == 0 && !string.IsNullOrWhiteSpace(build) && build != "unknown"
         && progress.Observed >= GatePrediction.ValidationTarget && progress.Covered == 9
