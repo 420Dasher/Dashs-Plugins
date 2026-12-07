@@ -44,6 +44,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly Configuration config;
     private readonly PredictionValidation predictionValidation;
     private readonly Lazy<string> predictionGameBuild;
+    private readonly Lazy<Dictionary<uint, DictionaryEntry>> forecastTitles;
     private readonly WindowSystem windows = new("GateAnnouncer");
     private readonly MainWindow window;
     private readonly HashSet<string> keeperNames;
@@ -53,6 +54,7 @@ public sealed class Plugin : IDalamudPlugin
     private (KeeperConversation Previous, long Expires)? talkPageTransition;
     private Announcement? pending;
     private Announcement? forecastAnchor;
+    private uint forecastContext;
     private Batch? batch;
     private long nextTalkRead;
     private long lastDetection;
@@ -91,6 +93,7 @@ public sealed class Plugin : IDalamudPlugin
         predictionValidation = new(Path.Combine(pluginInterface.GetPluginConfigDirectory(), "gate-observations.json"), log);
         predictionGameBuild = new(() => data.GameData.Repositories.TryGetValue("ffxiv", out var game)
             ? game.Version ?? "unknown" : "unknown");
+        forecastTitles = new(() => GateDialogue.ReadForecastTitles(data, client.ClientLanguage));
         var residents = data.GetExcelSheet<ENpcResident>(client.ClientLanguage);
         keeperNames = KeeperIds.Where(residents.HasRow)
             .Select(id => GateDialogue.Normalize(residents.GetRow(id).Singular.ExtractText()))
@@ -318,6 +321,9 @@ public sealed class Plugin : IDalamudPlugin
             OpenWindow();
 
         RecordPredictionObservation(match.Gate.Key, match.StartsAt, now, match.Venue);
+        if (announcement.Slot == 0 && config.RememberHourlyPreview(new(announcement.Character, announcement.World,
+                predictionGameBuild.Value, announcement.StartsAt.ToUnixTimeSeconds(), announcement.Gate.Key), now.ToUnixTimeSeconds()))
+            Save();
     }
 
     private void RecordPredictionObservation(uint gate, DateTimeOffset startsAt, DateTimeOffset observedAt, uint venue)
@@ -357,40 +363,62 @@ public sealed class Plugin : IDalamudPlugin
         forecastAnchor == anchor && pending == anchor && CanUse(anchor)
         && HourlyForecast.CanShare(anchor, predictionGameBuild.Value, progress);
 
-    private bool CanUseForecast(Announcement anchor) =>
-        CanUseForecast(anchor, predictionValidation.GetProgress(predictionGameBuild.Value));
-
-    private bool StartForecast(HourlyForecast forecast, HashSet<string> allowed)
+    private ForecastPreview CreateForecastPreview(ForecastMode mode)
     {
-        var anchor = forecast.Anchor;
-        if (batch != null || !forecast.IsResolved || !CanUseForecast(anchor))
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var loggedIn = client.IsLoggedIn && player.IsLoaded;
+        var character = loggedIn ? player.ContentId : 0;
+        var world = loggedIn ? player.CurrentWorld.RowId : 0;
+        var build = predictionGameBuild.Value;
+        var preview = mode == ForecastMode.Hourly
+            ? ForecastPreview.Hourly(now, character, world, build, config,
+                forecastAnchor is { } anchor && CanReviewForecast(anchor) ? anchor : null)
+            : ForecastPreview.Upcoming(now, character, world, build);
+        return preview with { Context = forecastContext };
+    }
+
+    private bool CanDispatchForecast(ForecastPreview preview, PredictionValidation.Progress progress) =>
+        InContext && preview.Context == forecastContext && preview.Character == player.ContentId
+        && preview.World == player.CurrentWorld.RowId && preview.GameBuild == predictionGameBuild.Value
+        && (preview.Mode == ForecastMode.Hourly
+            ? preview.LiveAnchor is { } anchor && CanUseForecast(anchor, progress)
+            : HourlyForecast.ModelIsValidated(preview.GameBuild, progress));
+
+    private DictionaryEntry ForecastTitle(uint key) => forecastTitles.Value[key];
+
+    private bool StartForecast(ForecastPreview preview, List<ForecastDelivery> approved)
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        if (batch != null || approved.Count == 0 || !preview.IsFresh(now)
+            || !CanDispatchForecast(preview, predictionValidation.GetProgress(predictionGameBuild.Value)))
             return false;
 
-        var destinations = ReadDestinations().Where(destination => destination.Available && IsSelected(destination)
-            && allowed.Contains(destination.Key) && !config.WasForecastSubmitted(anchor, destination.Key)).ToList();
-        if (destinations.Count == 0)
+        var destinations = ReadDestinations();
+        var targets = new Queue<DispatchTarget>();
+        foreach (var delivery in approved)
         {
-            nextDestinationRefresh = 0;
-            return false;
+            var destination = destinations.Find(entry => entry.Key == delivery.Destination.Key);
+            if (destination is not { Available: true } || destination.Route != delivery.Destination.Route || !IsSelected(destination)
+                || !delivery.Slots.SequenceEqual(preview.SlotsFor(config, destination.Key, now))
+                || delivery.Slots.Any(slot => ForecastTitle(slot.Gate).Text == null))
+            {
+                nextDestinationRefresh = 0;
+                return false;
+            }
+            targets.Enqueue(new(destination, preview.Build(delivery.Slots, ForecastTitle).Encode(), delivery.Slots));
         }
 
-        var rest = forecast.Build(includeConfirmed: false);
-        var fullHour = forecast.Build(includeConfirmed: true);
         if (config.DryRun)
         {
-            var fullCount = destinations.Count(destination => !config.WasAnnouncementSubmitted(anchor, destination.Key));
-            if (fullCount > 0)
-                chat.Print(new XivChatEntry { Type = XivChatType.Echo, Message = fullHour });
-            if (fullCount < destinations.Count)
-                chat.Print(new XivChatEntry { Type = XivChatType.Echo, Message = rest });
-            status = $"Dry run previewed the forecast locally for {destinations.Count} channel(s).";
+            foreach (var delivery in approved.DistinctBy(item => preview.Text(item.Slots, key => ForecastTitle(key).Text!)))
+                chat.Print(new XivChatEntry { Type = XivChatType.Echo, Message = preview.Build(delivery.Slots, ForecastTitle) });
+            status = $"Dry run previewed the forecast locally for {targets.Count} channel(s).";
             return true;
         }
 
-        batch = new Batch(anchor, new Queue<Destination>(destinations), rest.Encode(), false,
-            Environment.TickCount64 + 15000, fullHour.Encode());
-        status = $"Sending forecast to {destinations.Count} channel(s)…";
-        Trace($"Hourly forecast confirmed for {string.Join(", ", destinations.Select(destination => destination.Command))}.");
+        batch = new Batch(targets, false, Environment.TickCount64 + 15000, Forecast: preview);
+        status = $"Sending forecast to {targets.Count} channel(s)…";
+        Trace($"{preview.Mode} forecast confirmed for {string.Join(", ", targets.Select(target => target.Destination.Command))}.");
         return true;
     }
 
@@ -430,8 +458,9 @@ public sealed class Plugin : IDalamudPlugin
             return;
         }
 
-        batch = new Batch(announcement, new Queue<Destination>(unsent), message.Encode(), automatic,
-            Environment.TickCount64 + 15000);
+        var payload = message.Encode();
+        batch = new Batch(new Queue<DispatchTarget>(unsent.Select(destination => new DispatchTarget(destination, payload))),
+            automatic, Environment.TickCount64 + 15000, Announcement: announcement);
         status = $"Sending to {unsent.Count} channel(s)…";
     }
 
@@ -445,12 +474,14 @@ public sealed class Plugin : IDalamudPlugin
         }
         if (batch is not { } active)
             return;
-        if (!CanUse(active.Announcement) || config.DryRun || (active.Automatic && !config.Automatic))
+        if (config.DryRun || (active.Automatic && !config.Automatic)
+            || (active.Announcement is { } announcement && !CanUse(announcement)))
         {
             CancelBatch("Dispatch cancelled. The announcement or settings changed.");
             return;
         }
-        if (active.IsForecast && !CanUseForecast(active.Announcement))
+        if (active.Forecast is { } preview
+            && !CanDispatchForecast(preview, predictionValidation.GetProgress(predictionGameBuild.Value)))
         {
             CancelBatch("Forecast dispatch cancelled because the Keeper notice or prediction validation changed.");
             return;
@@ -464,14 +495,17 @@ public sealed class Plugin : IDalamudPlugin
             return;
         }
 
-        var expected = active.Remaining.Dequeue();
+        var target = active.Remaining.Dequeue();
+        var expected = target.Destination;
         var current = ReadDestinations().Find(destination => destination.Key == expected.Key);
+        var utcNow = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         if (current is not { Available: true } || current.Route != expected.Route || !IsSelected(current)
-            || (active.IsForecast ? config.WasForecastSubmitted(active.Announcement, current.Key)
-                : IsAlreadySubmitted(active.Announcement, current.Key)))
+            || (active.Forecast is { } forecast && target.Slots is { } slots
+                ? !forecast.CanDispatchSlots(config, current.Key, slots, utcNow)
+                : IsAlreadySubmitted(active.Announcement!, current.Key)))
         {
             active.Skipped++;
-            Trace($"Skipped {expected.Command} because the destination changed, became unavailable or was already submitted.");
+            Trace($"Skipped {expected.Command} because the destination or approved message is no longer available.");
             if (expected.Key.StartsWith("cwls:", StringComparison.Ordinal))
                 TraceCrossWorldSlots($"during dispatch skip for {expected.Command}", logUnchanged: true);
         }
@@ -480,16 +514,17 @@ public sealed class Plugin : IDalamudPlugin
             active.ChatReadyDeadline = now + 15000;
             try
             {
-                var announcement = active.Announcement;
-                var payload = active.PayloadFor(config, current.Key);
                 var submittedAt = Environment.TickCount64;
-                NativeChat.Submit(current.Command, payload);
+                NativeChat.Submit(current.Command, target.Payload);
                 active.Submitted++;
                 active.FirstSubmittedAt ??= submittedAt;
                 active.LastSubmittedAt = submittedAt;
-                RecordSubmission(announcement, current.Key, active.IsForecast);
+                if (active.Forecast is { } sentForecast)
+                    config.RememberForecast(sentForecast, current.Key, target.Slots!, utcNow);
+                else
+                    RecordSubmission(active.Announcement!, current.Key);
                 Save();
-                Trace(active.IsForecast ? $"Submitted hourly forecast to {current.Command} through native chat input."
+                Trace(active.Forecast != null ? $"Submitted forecast to {current.Command} through native chat input."
                     : $"Submitted to {current.Command} through native chat input.");
             }
             catch (Exception ex)
@@ -501,7 +536,7 @@ public sealed class Plugin : IDalamudPlugin
 
         if (active.Remaining.Count == 0)
         {
-            status = (active.IsForecast ? "Forecast. " : "") + BatchSummary(active) + ".";
+            status = (active.Forecast != null ? "Forecast. " : "") + BatchSummary(active) + ".";
             if (config.Diagnostics && active.FirstSubmittedAt is { } first)
                 Trace($"{status} First-to-last native submission: {active.LastSubmittedAt - first} ms.");
             else
@@ -510,17 +545,10 @@ public sealed class Plugin : IDalamudPlugin
         }
     }
 
-    private void RecordSubmission(Announcement announcement, string destination, bool forecast)
+    private void RecordSubmission(Announcement announcement, string destination)
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var start = announcement.StartsAt.ToUnixTimeSeconds();
-        if (forecast)
-        {
-            config.RecentForecasts.RemoveAll(sent => sent.HourStart + 3600 <= now);
-            config.RecentForecasts.Add(new(announcement.Character, announcement.World, start, destination));
-            return;
-        }
-
         submittedForPending.Add(destination);
         config.RecentSubmissions.RemoveAll(sent => sent.StartsAt <= now);
         config.RecentSubmissions.Add(new(announcement.Character, announcement.World, start, announcement.Gate.Key, destination));
@@ -681,6 +709,7 @@ public sealed class Plugin : IDalamudPlugin
 
     private void OnTerritoryChanged(uint territory)
     {
+        forecastContext++;
         forecastAnchor = null;
         CloseOwnedCrossWorldPanel();
         crossWorldZoneRecoveryPending = ShouldRecheckCrossWorldAfterZone(territory, config.GoldSaucerOnly);
@@ -748,14 +777,15 @@ public sealed class Plugin : IDalamudPlugin
         windows.RemoveAllWindows();
     }
 
-    private sealed class Batch(Announcement announcement, Queue<Destination> remaining, byte[] payload,
-        bool automatic, long readyDeadline, byte[]? payloadWithConfirmed = null)
+    private sealed record ForecastDelivery(Destination Destination, ForecastSlot[] Slots);
+    private readonly record struct DispatchTarget(Destination Destination, byte[] Payload, ForecastSlot[]? Slots = null);
+
+    private sealed class Batch(Queue<DispatchTarget> remaining, bool automatic, long readyDeadline,
+        Announcement? Announcement = null, ForecastPreview? Forecast = null)
     {
-        internal Announcement Announcement { get; } = announcement;
-        internal Queue<Destination> Remaining { get; } = remaining;
-        internal bool IsForecast => payloadWithConfirmed != null;
-        internal byte[] PayloadFor(Configuration settings, string key) =>
-            payloadWithConfirmed is { } full && !settings.WasAnnouncementSubmitted(Announcement, key) ? full : payload;
+        internal Announcement? Announcement { get; } = Announcement;
+        internal ForecastPreview? Forecast { get; } = Forecast;
+        internal Queue<DispatchTarget> Remaining { get; } = remaining;
         internal bool Automatic { get; } = automatic;
         internal long ChatReadyDeadline { get; set; } = readyDeadline;
         internal long? FirstSubmittedAt { get; set; }
@@ -767,12 +797,13 @@ public sealed class Plugin : IDalamudPlugin
 
     private sealed class MainWindow : Window
     {
-        private const string ForecastPopup = "Hourly GATE forecast";
+        private const string ForecastPopup = "Forecasts";
         private readonly Plugin plugin;
         private readonly Lazy<Dictionary<uint, string>> scheduleNames;
         private PredictionValidation.Progress validationProgress;
         private long nextValidationRead;
-        private HourlyForecast? forecastPreview;
+        private ForecastPreview? forecastPreview;
+        private string? forecastConfirmationError;
         private readonly HashSet<string> forecastChannels = [];
 
         internal MainWindow(Plugin plugin)
@@ -850,8 +881,9 @@ public sealed class Plugin : IDalamudPlugin
                 Toggle("Dry run (local chat preview)", config.DryRun, value => config.DryRun = value);
             }
 
-            if (ImGui.CollapsingHeader("Predicted GATE schedule"))
-                DrawSchedule();
+            ImGui.Separator();
+            ImGui.TextUnformatted("Predicted GATEs");
+            DrawSchedule();
         }
 
         private PredictionValidation.Progress ReadValidationProgress()
@@ -867,25 +899,13 @@ public sealed class Plugin : IDalamudPlugin
 
         private void DrawForecastControls(List<Destination> selected)
         {
-            if (plugin.forecastAnchor is { } anchor && plugin.CanReviewForecast(anchor))
-            {
-                var expired = anchor.StartsAt <= DateTimeOffset.UtcNow;
-                var validated = plugin.CanUseForecast(anchor, ReadValidationProgress());
-                ImGui.BeginDisabled(!expired && (!validated || plugin.batch != null || selected.Count == 0));
-                if (ImGui.Button(expired ? "Review hourly forecast" : "Send rest of hour", new Vector2(-1, 0))
-                    && plugin.CanReviewForecast(anchor))
-                {
-                    forecastPreview = plugin.dialogue!.BuildHourlyForecast(anchor);
-                    forecastChannels.Clear();
-                    foreach (var destination in selected)
-                        if (destination.Available && !plugin.config.WasForecastSubmitted(anchor, destination.Key))
-                            forecastChannels.Add(destination.Key);
-                    ImGui.OpenPopup(ForecastPopup);
-                }
-                ImGui.EndDisabled();
-                if (!expired && !validated)
-                    ImGui.TextWrapped("Forecast sharing requires a validated prediction model for this game build.");
-            }
+            ImGui.Separator();
+            ImGui.TextUnformatted("Forecasts");
+            if (ImGui.Button("Hourly forecast"))
+                OpenForecast(ForecastMode.Hourly, selected);
+            ImGui.SameLine();
+            if (ImGui.Button("Upcoming GATEs"))
+                OpenForecast(ForecastMode.Upcoming, selected);
 
             ImGui.SetNextWindowSizeConstraints(new Vector2(365, 0), new Vector2(540, float.MaxValue));
             if (!ImGui.BeginPopupModal(ForecastPopup, ImGuiWindowFlags.AlwaysAutoResize))
@@ -896,35 +916,45 @@ public sealed class Plugin : IDalamudPlugin
             ImGui.EndPopup();
         }
 
-        private void DrawForecastPopup(HourlyForecast preview, List<Destination> selected)
+        private void OpenForecast(ForecastMode mode, List<Destination> selected)
         {
-            var anchor = preview.Anchor;
-            if (!plugin.CanReviewForecast(anchor))
+            forecastPreview = plugin.CreateForecastPreview(mode);
+            forecastConfirmationError = null;
+            forecastChannels.Clear();
+            foreach (var destination in selected)
+                if (destination.Available)
+                    forecastChannels.Add(destination.Key);
+            ImGui.OpenPopup(ForecastPopup);
+        }
+
+        private string ForecastName(uint key) => plugin.ForecastTitle(key).Text ?? scheduleNames.Value[key];
+
+        private void DrawForecastPopup(ForecastPreview preview, List<Destination> selected)
+        {
+            var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var progress = ReadValidationProgress();
+            var isFresh = preview.IsFresh(now);
+            var canShare = isFresh && plugin.CanDispatchForecast(preview, progress);
+            ImGui.TextUnformatted(preview.Mode == ForecastMode.Hourly ? "Hourly forecast" : "Next three GATEs");
+            foreach (var slot in preview.Slots)
             {
-                ImGui.TextWrapped("This forecast belongs to an earlier hour or a different game context.");
-                DrawForecastCloseButton("Close");
-                return;
+                var start = DateTimeOffset.FromUnixTimeSeconds(slot.StartsAt).ToLocalTime();
+                var source = slot.Confirmed ? "Keeper confirmed" : "Predicted";
+                ImGui.TextWrapped($"{start:g} ({start:zzz}) · {ForecastName(slot.Gate)} · {source}{(slot.StartsAt <= now ? " · Started" : "")}");
             }
 
-            var expired = anchor.StartsAt <= DateTimeOffset.UtcNow;
-            var canShare = preview.IsResolved && plugin.CanUseForecast(anchor, ReadValidationProgress());
-            if (!preview.IsResolved)
-                ImGui.TextWrapped("A required auto-translate entry could not be resolved.");
-            else if (expired)
-                ImGui.TextWrapped("The :00 GATE has started. You can still review the forecast and its destinations.");
-            else if (!canShare)
-                ImGui.TextWrapped("This forecast is no longer available. Speak to a GATE Keeper for a fresh notice.");
-
-            var countWithConfirmed = 0;
-            var countRemaining = 0;
+            ImGui.Separator();
+            var approved = new List<ForecastDelivery>();
             foreach (var destination in selected)
             {
-                var alreadySent = plugin.config.WasForecastSubmitted(anchor, destination.Key);
-                var eligible = canShare && destination.Available && !alreadySent;
-                var includeConfirmed = !plugin.config.WasAnnouncementSubmitted(anchor, destination.Key);
-                var enabledForSend = eligible && forecastChannels.Contains(destination.Key);
+                var slots = preview.SlotsFor(plugin.config, destination.Key, now);
+                var covered = preview.Slots.Count(slot => plugin.config.HasForecastCoverage(preview.Character,
+                    preview.World, destination.Key, slot.StartsAt, slot.Confirmed));
+                var resolved = slots.All(slot => plugin.ForecastTitle(slot.Gate).Text != null);
+                var eligible = destination.Available && slots.Length > 0 && resolved;
+                var enabledForSend = forecastChannels.Contains(destination.Key);
                 ImGui.PushID(destination.Command);
-                ImGui.BeginDisabled(!eligible);
+                ImGui.BeginDisabled(!eligible || !canShare);
                 if (ImGui.Checkbox($"{destination.Name} ({destination.Command})", ref enabledForSend))
                 {
                     if (enabledForSend)
@@ -934,34 +964,52 @@ public sealed class Plugin : IDalamudPlugin
                 }
                 ImGui.EndDisabled();
                 ImGui.SameLine();
-                ImGui.TextDisabled(alreadySent ? "Forecast already sent" : expired ? "Unsent"
-                    : !destination.Available ? "Unavailable" : includeConfirmed ? "Includes confirmed :00" : "Forecast only");
+                ImGui.TextDisabled(covered > 0 ? $"{covered} forecasted" : !destination.Available ? "Unavailable"
+                    : !resolved ? "Auto-translate unavailable" : eligible ? $"{slots.Length} available" : "No new slots");
                 ImGui.PopID();
 
-                if (!enabledForSend)
-                    continue;
-                if (includeConfirmed)
-                    countWithConfirmed++;
-                else
-                    countRemaining++;
+                if (eligible && enabledForSend)
+                    approved.Add(new(destination, slots));
             }
 
-            if (preview.IsResolved && (expired || countWithConfirmed > 0))
-                ImGui.TextWrapped(preview.Preview(includeConfirmed: true));
-            if (preview.IsResolved && (expired || countRemaining > 0))
-                ImGui.TextWrapped(preview.Preview(includeConfirmed: false));
+            if (selected.Count == 0)
+                ImGui.TextDisabled("Select chat destinations in the main window to share a forecast.");
+            foreach (var group in approved.GroupBy(delivery => preview.Text(delivery.Slots, ForecastName)))
+                ImGui.TextWrapped($"{string.Join(", ", group.Select(delivery => delivery.Destination.Name))}\n{group.Key}");
+            if (approved.Count == 0)
+                ImGui.TextWrapped(preview.Text(preview.Slots, ForecastName));
 
-            var count = countWithConfirmed + countRemaining;
-            ImGui.BeginDisabled(count == 0 || plugin.batch != null);
-            if (ImGui.Button(plugin.config.DryRun ? "Preview in local chat" : $"Send forecast to {count} channel(s)")
-                && plugin.StartForecast(preview, forecastChannels))
+            if (!isFresh)
+                ImGui.TextWrapped(preview.Mode == ForecastMode.Hourly ? "This hour has started. The forecast is available for review."
+                    : "A slot has started. Refresh the preview to see the next three.");
+            else if (!HourlyForecast.ModelIsValidated(preview.GameBuild, progress))
+                ImGui.TextWrapped("Sharing requires a validated prediction model for this game build.");
+            else if (!canShare)
+                ImGui.TextWrapped(preview.Mode == ForecastMode.Hourly ? "Sharing requires a fresh Keeper notice for the upcoming :00 GATE."
+                    : "Sharing is unavailable in the current game state. Refresh after changing areas.");
+            if (forecastConfirmationError != null)
+                ImGui.TextWrapped(forecastConfirmationError);
+
+            ImGui.BeginDisabled(!canShare || approved.Count == 0 || plugin.batch != null);
+            if (ImGui.Button(plugin.config.DryRun ? "Preview in local chat" : $"Send forecast to {approved.Count} channel(s)"))
             {
-                forecastPreview = null;
-                ImGui.CloseCurrentPopup();
+                if (plugin.StartForecast(preview, approved))
+                {
+                    forecastPreview = null;
+                    ImGui.CloseCurrentPopup();
+                }
+                else
+                    forecastConfirmationError = "The forecast or channel selection changed. Review it before confirming again.";
             }
             ImGui.EndDisabled();
             ImGui.SameLine();
-            DrawForecastCloseButton(expired ? "Close" : "Cancel");
+            if (ImGui.Button("Refresh preview"))
+            {
+                forecastPreview = plugin.CreateForecastPreview(preview.Mode);
+                forecastConfirmationError = null;
+            }
+            ImGui.SameLine();
+            DrawForecastCloseButton(canShare ? "Cancel" : "Close");
         }
 
         private void DrawForecastCloseButton(string label)
@@ -976,8 +1024,7 @@ public sealed class Plugin : IDalamudPlugin
         private void DrawSchedule()
         {
             var progress = ReadValidationProgress();
-            ImGui.TextWrapped($"{progress.Observed} / {GatePrediction.ValidationTarget} unique Keeper observations. "
-                + $"{progress.Matched} matched, {progress.Mismatched} differed. {progress.Covered} / 9 combinations matched.");
+            ImGui.TextWrapped($"{progress.Matched} matched · {progress.Mismatched} differed · {progress.Covered}/9 combinations");
             if (progress.Mismatched > 0)
                 ImGui.TextWrapped("Keeper dialogue differs from the prediction for this game build.");
             if (progress.Conflicting > 0)

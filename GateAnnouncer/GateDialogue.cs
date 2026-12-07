@@ -123,20 +123,27 @@ internal sealed partial class GateDialogue
             }
         }
 
-        entries.Add(3039, Resolve(3039, 1));
+        entries.Add(3039, Resolve(completion, 3039, 1));
         var names = data.GetExcelSheet<GoldSaucerTextData>(language);
         foreach (var gate in Gate.All)
         {
-            entries.Add(gate.DictionaryRow, Resolve(gate.DictionaryRow, gate.Key));
+            entries.Add(gate.DictionaryRow, Resolve(completion, gate.DictionaryRow, gate.Key));
             gateNames.Add(gate.Key, names.TryGetRow(gate.NameRow, out var item) ? item.Text.ExtractText() : $"GATE {gate.Key}");
         }
 
-        DictionaryEntry Resolve(uint row, uint key)
-        {
-            var text = completion.TryGetRow(row, out var item) && item.Group == Group && item.Key == key
-                ? item.Text.ExtractText() : null;
-            return new(Group, key, row, string.IsNullOrWhiteSpace(text) ? null : text);
-        }
+    }
+
+    private static DictionaryEntry Resolve(ExcelSheet<Completion> completion, uint row, uint key)
+    {
+        var text = completion.TryGetRow(row, out var item) && item.Group == Group && item.Key == key
+            ? item.Text.ExtractText() : null;
+        return new(Group, key, row, string.IsNullOrWhiteSpace(text) ? null : text);
+    }
+
+    internal static Dictionary<uint, DictionaryEntry> ReadForecastTitles(IDataManager data, ClientLanguage language)
+    {
+        var completion = data.GetExcelSheet<Completion>(language);
+        return Gate.All.ToDictionary(gate => gate.Key, gate => Resolve(completion, gate.DictionaryRow, gate.Key));
     }
 
     internal int ActorPatternCount => actors.Count;
@@ -180,13 +187,6 @@ internal sealed partial class GateDialogue
     internal Announcement Build(Gate gate, DateTimeOffset start, string display, ulong character, uint world) =>
         new(gate, gateNames[gate.Key], start, display, character, world, entries[3039], entries[gate.DictionaryRow]);
 
-    internal HourlyForecast BuildHourlyForecast(Announcement anchor)
-    {
-        var start = anchor.StartsAt.ToUnixTimeSeconds();
-        var first = Gate.All.First(gate => gate.Key == GatePrediction.Predict(start + GatePrediction.SlotSeconds));
-        var second = Gate.All.First(gate => gate.Key == GatePrediction.Predict(start + GatePrediction.SlotSeconds * 2));
-        return new(anchor, entries[first.DictionaryRow], entries[second.DictionaryRow]);
-    }
 
     internal static string Normalize(string value) =>
         Whitespace().Replace(value.Normalize(NormalizationForm.FormKC).Replace("\u00AD", ""), " ").Trim();
