@@ -868,11 +868,12 @@ public sealed class Plugin : IDalamudPlugin
             }
 
             var destinations = plugin.visibleDestinations;
-            var selected = destinations.Where(plugin.IsSelected).ToList();
+            var selected = VisibleSelections(destinations, plugin.Selected);
             var availableCount = selected.Count(destination => destination.Available);
             var validCount = selected.Count(destination => destination.Available && (announcement == null
                 || !plugin.IsAlreadySubmitted(announcement, destination.Key)));
-            var selectedCount = plugin.Selected?.Count ?? 0;
+            var selectedCount = selected.Count;
+            var savedCount = plugin.Selected?.Count ?? 0;
             ImGui.Separator();
             if (announcement != null)
             {
@@ -891,9 +892,9 @@ public sealed class Plugin : IDalamudPlugin
                 plugin.StartBatch(automatic: false);
             ImGui.EndDisabled();
             var notice = AnnouncementStatus(plugin.status, announcement != null, announcement?.StartsAt <= utcNow,
-                plugin.InContext, announcement?.IsResolved != false, plugin.batch != null, validCount, availableCount, selectedCount);
+                plugin.InContext, announcement?.IsResolved != false, plugin.batch != null, validCount, availableCount, savedCount);
             ImGui.TextWrapped(notice);
-            DrawDestinations(destinations, selected, announcement, selectedCount);
+            DrawDestinations(destinations, selected, announcement);
             DrawForecastControls(selected);
 
             ImGui.Separator();
@@ -1196,14 +1197,16 @@ public sealed class Plugin : IDalamudPlugin
         private static string DestinationSummary(string names, int count, bool namesFit) =>
             namesFit && names.Length > 0 ? names : $"{count} selected";
 
-        private void DrawDestinations(List<Destination> destinations, List<Destination> selectedDestinations, Announcement? announcement, int selectedCount)
+        private static List<Destination> VisibleSelections(List<Destination> destinations, HashSet<string>? saved) =>
+            saved == null ? [] : destinations.Where(destination => saved.Contains(destination.Key)).ToList();
+
+        private void DrawDestinations(List<Destination> destinations, List<Destination> selectedDestinations, Announcement? announcement)
         {
             const string heading = "Chat destinations · ";
-            var names = selectedDestinations.Count == selectedCount
-                ? string.Join(", ", selectedDestinations.Select(destination => destination.Name)) : "";
+            var names = string.Join(", ", selectedDestinations.Select(destination => destination.Name));
             var namesFit = ImGui.CalcTextSize(heading + names).X + ImGui.GetFrameHeight() + 2 * ImGui.GetStyle().FramePadding.X
                 <= ImGui.GetContentRegionAvail().X;
-            var summary = DestinationSummary(names, selectedCount, namesFit);
+            var summary = DestinationSummary(names, selectedDestinations.Count, namesFit);
             if (!ImGui.CollapsingHeader($"{heading}{summary}###ChatDestinations"))
                 return;
             if (destinations.Count == 0)
@@ -1236,15 +1239,18 @@ public sealed class Plugin : IDalamudPlugin
                 ImGui.TextDisabled("Refreshing cross-world linkshells…");
 
             var stored = plugin.Selected;
-            if (plugin.crossWorldRefreshDeadline == 0 && stored != null
-                && stored.Any(key => destinations.All(destination => destination.Key != key)))
+            if (plugin.crossWorldRefreshDeadline == 0 && stored != null)
             {
-                ImGui.TextDisabled("Some saved destinations are unavailable.");
-                if (ImGui.SmallButton("Remove unavailable selections"))
-                {
-                    stored.RemoveWhere(key => destinations.All(destination => destination.Key != key));
-                    plugin.Save();
-                }
+                var missingCount = stored.Count(key => destinations.All(destination => destination.Key != key));
+                if (missingCount == 0)
+                    return;
+
+                ImGui.TextDisabled(missingCount == 1 ? "1 saved destination is unavailable." : $"{missingCount} saved destinations are unavailable.");
+                if (!ImGui.SmallButton("Remove unavailable selections"))
+                    return;
+
+                stored.RemoveWhere(key => destinations.All(destination => destination.Key != key));
+                plugin.Save();
             }
         }
 
