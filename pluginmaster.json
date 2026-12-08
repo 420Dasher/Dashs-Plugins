@@ -192,11 +192,11 @@
   "Author": "Dash + AI",
   "Name": "GateAnnouncer",
   "InternalName": "GateAnnouncer",
-  "AssemblyVersion": "0.1.0.0",
+  "AssemblyVersion": "0.1.1.1",
   "TestingAssemblyVersion": "0.1.1.1",
   "Description": "Share Keeper-confirmed Gold Saucer GATE announcements and manually preview and send Hourly or Upcoming GATEs forecasts.",
   "Punchline": "Keeper-confirmed GATE announcements and manual forecasts.",
-  "Changelog": "On the approved game build, manually share Hourly and Upcoming GATEs forecasts without collecting 60 local observations. Keeper comparisons continue and pause sharing on a mismatch. Prediction history now retries failed writes and preserves mismatch protection across reloads. GATE prediction follows rooroodev's MIT-licensed scheduling research (github.com/rooroodev/ffxivgateschedule).",
+  "Changelog": "Compact hybrid layout for Keeper announcements and forecasts, with an aligned prediction table and visible reliability status. The selected-channel count excludes unavailable saved destinations, which are listed separately.",
   "TestingChangelog": "Fix the announcement button and channel selector counting unavailable saved destinations as checked channels. The expanded selector reports unavailable saved entries separately.",
   "ApplicableVersion": "any",
   "Tags": ["gold saucer","gate","chat","forecast","schedule"],
@@ -212,6 +212,6 @@
   "DownloadLinkInstall": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/main/plugins/GateAnnouncer/latest.zip",
   "DownloadLinkUpdate": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/main/plugins/GateAnnouncer/latest.zip",
   "DownloadLinkTesting": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/testing/plugins/GateAnnouncer/latest.zip",
-  "LastUpdate": 1796739218
+  "LastUpdate": 1796739645
 }
 ]

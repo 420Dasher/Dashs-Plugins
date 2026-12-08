@@ -2,7 +2,7 @@
   "Author": "Dash + AI",
   "Name": "GateAnnouncer",
   "InternalName": "GateAnnouncer",
-  "AssemblyVersion": "0.1.0.0",
+  "AssemblyVersion": "0.1.1.1",
   "Description": "Share Keeper-confirmed Gold Saucer GATE announcements and manually preview and send Hourly or Upcoming GATEs forecasts.",
   "Punchline": "Keeper-confirmed GATE announcements and manual forecasts.",
   "ApplicableVersion": "any",
