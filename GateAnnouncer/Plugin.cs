@@ -810,10 +810,13 @@ public sealed class Plugin : IDalamudPlugin
     private sealed class MainWindow : Window
     {
         private const string ForecastPopup = "Forecasts";
+        private static readonly string[] Digits = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
         private readonly Plugin plugin;
         private readonly Lazy<Dictionary<uint, string>> scheduleNames;
         private PredictionValidation.Progress validationProgress;
         private long nextValidationRead;
+        private TimeZoneInfo displayZone = TimeZoneInfo.Local;
+        private long nextZoneRead;
         private ForecastPreview? forecastPreview;
         private string? forecastConfirmationError;
         private readonly HashSet<string> forecastChannels = [];
@@ -828,11 +831,11 @@ public sealed class Plugin : IDalamudPlugin
                 return Gate.All.ToDictionary(gate => gate.Key, gate => names.TryGetRow(gate.NameRow, out var item)
                     ? item.Text.ExtractText() : $"GATE {gate.Key}");
             });
-            Size = new Vector2(430, 390);
+            Size = new Vector2(390, 380);
             SizeCondition = ImGuiCond.FirstUseEver;
             SizeConstraints = new WindowSizeConstraints
             {
-                MinimumSize = new Vector2(350, 240),
+                MinimumSize = new Vector2(320, 300),
                 MaximumSize = new Vector2(float.MaxValue, float.MaxValue),
             };
         }
@@ -840,62 +843,108 @@ public sealed class Plugin : IDalamudPlugin
         public override void Draw()
         {
             var config = plugin.config;
+            var controlWidth = ImGui.GetContentRegionAvail().X;
             if (Toggle("Enabled", config.Enabled, value => config.Enabled = value) && !config.Enabled)
             {
                 plugin.CancelBatch("Dispatch cancelled because GateAnnouncer was disabled.");
                 plugin.ClearConversation();
             }
+            if (ControlWidth("Enabled") + ControlWidth("Automatically send announcements") + ImGui.GetStyle().ItemSpacing.X <= controlWidth)
+                ImGui.SameLine();
             Toggle("Automatically send announcements", config.Automatic, value => config.Automatic = value);
 
+            var utcNow = DateTimeOffset.UtcNow;
+            var ticks = Environment.TickCount64;
+            if (ticks >= nextZoneRead)
+            {
+                displayZone = ScheduleDisplay.ReadLocalZone();
+                nextZoneRead = ticks + 1000;
+            }
             var announcement = plugin.pending;
-            if (announcement != null)
-                DrawPreview(announcement);
-
-            var now = Environment.TickCount64;
-            if (now >= plugin.nextDestinationRefresh)
+            if (ticks >= plugin.nextDestinationRefresh)
             {
                 plugin.visibleDestinations = plugin.ReadDestinations();
-                plugin.nextDestinationRefresh = now + 1000;
+                plugin.nextDestinationRefresh = ticks + 1000;
             }
 
             var destinations = plugin.visibleDestinations;
-            ImGui.Separator();
-            DrawDestinations(destinations, announcement);
             var selected = destinations.Where(plugin.IsSelected).ToList();
             var availableCount = selected.Count(destination => destination.Available);
             var validCount = selected.Count(destination => destination.Available && (announcement == null
                 || !plugin.IsAlreadySubmitted(announcement, destination.Key)));
-            ImGui.TextWrapped(selected.Count == 0 ? "No destinations selected."
-                : string.Join(", ", selected.Select(destination => destination.Available
-                    ? destination.Name : $"{destination.Name} (unavailable)")));
-
+            var selectedCount = plugin.Selected?.Count ?? 0;
+            ImGui.Separator();
+            if (announcement != null)
+            {
+                ImGui.TextDisabled("Keeper-confirmed");
+                ImGui.TextWrapped(announcement.DetectedName);
+                var local = TimeZoneInfo.ConvertTime(announcement.StartsAt, displayZone);
+                var age = announcement.StartsAt <= utcNow ? "Started" : $"in {ScheduleDisplay.Countdown(announcement.StartsAt, utcNow)}";
+                ImGui.TextUnformatted($"{local:t} local · {age}");
+            }
             ImGui.BeginDisabled(announcement == null || !plugin.CanUse(announcement) || plugin.batch != null || validCount == 0);
-            var label = SendButtonLabel(config.DryRun, validCount, selected.Count);
+            var label = SendButtonLabel(config.DryRun, validCount, selectedCount);
+            if (ImGui.CalcTextSize(label).X + 2 * ImGui.GetStyle().FramePadding.X > ImGui.GetContentRegionAvail().X)
+                label = config.DryRun ? $"Preview locally ({validCount}/{selectedCount})" : $"Send announcement ({validCount}/{selectedCount})";
+            label += "###SendAnnouncement";
             if (ImGui.Button(label, new Vector2(-1, 0)))
                 plugin.StartBatch(automatic: false);
             ImGui.EndDisabled();
+            var notice = AnnouncementStatus(plugin.status, announcement != null, announcement?.StartsAt <= utcNow,
+                plugin.InContext, announcement?.IsResolved != false, plugin.batch != null, validCount, availableCount, selectedCount);
+            ImGui.TextWrapped(notice);
+            DrawDestinations(destinations, selected, announcement, selectedCount);
             DrawForecastControls(selected);
 
-            var expired = announcement != null && announcement.StartsAt <= DateTimeOffset.UtcNow;
-            ImGui.TextWrapped(plugin.status);
-            if (expired)
-                ImGui.TextDisabled("The announced start time has passed.");
-            else if (announcement != null && availableCount > 0 && validCount == 0)
-                ImGui.TextDisabled("This GATE was already submitted to the selected channels.");
-            if (announcement != null && !expired && !plugin.InContext)
-                ImGui.TextDisabled("Sending is unavailable in the current game state.");
+            ImGui.Separator();
+            ImGui.TextUnformatted("Predicted GATEs");
+            DrawSchedule(utcNow);
+            if (ImGui.CollapsingHeader("Announcement details"))
+            {
+                if (announcement != null)
+                    DrawPreview(announcement);
+                if (plugin.status != notice)
+                    ImGui.TextWrapped(plugin.status);
+            }
 
-            if (ImGui.CollapsingHeader("Options"))
+            if (ImGui.CollapsingHeader("Advanced options"))
             {
                 Toggle("Prevent duplicates", config.PreventDuplicates, value => config.PreventDuplicates = value);
                 Toggle("Only in the Gold Saucer", config.GoldSaucerOnly, value => config.GoldSaucerOnly = value);
                 Toggle("Diagnostics", config.Diagnostics, value => config.Diagnostics = value);
                 Toggle("Dry run (local chat preview)", config.DryRun, value => config.DryRun = value);
+                if (config.Diagnostics && announcement != null)
+                {
+                    DrawEntry(announcement.Label, "GATE");
+                    DrawEntry(announcement.Title, "GATE name");
+                }
             }
+        }
 
-            ImGui.Separator();
-            ImGui.TextUnformatted("Predicted GATEs");
-            DrawSchedule();
+        private static float ControlWidth(string label) =>
+            ImGui.CalcTextSize(label).X + ImGui.GetFrameHeight() + ImGui.GetStyle().ItemInnerSpacing.X;
+
+        private static string AnnouncementStatus(string latest, bool hasAnnouncement, bool expired, bool inContext,
+            bool resolved, bool sending, int eligible, int available, int selected)
+        {
+            if (sending || latest.StartsWith("Dispatch cancelled", StringComparison.Ordinal)
+                || latest.StartsWith("Dispatch stopped", StringComparison.Ordinal) || latest.StartsWith("Forecast dispatch cancelled", StringComparison.Ordinal)
+                || latest.Contains("History could not be saved", StringComparison.Ordinal))
+                return latest;
+            if (!hasAnnouncement)
+                return latest;
+            if (expired)
+                return "The announced start time has passed.";
+            if (!inContext)
+                return "Sending is unavailable in the current game state.";
+            if (!resolved)
+                return "A required auto-translate entry could not be resolved.";
+            if (available == 0)
+                return selected == 0 ? "Select chat destinations to send." : "Selected destinations are unavailable.";
+            if (eligible == 0)
+                return latest.StartsWith("Submitted ", StringComparison.Ordinal) ? $"{latest} Already sent to available selected channels."
+                    : "Already submitted to all available selected channels.";
+            return latest;
         }
 
         private PredictionValidation.Progress ReadValidationProgress()
@@ -911,12 +960,17 @@ public sealed class Plugin : IDalamudPlugin
 
         private void DrawForecastControls(List<Destination> selected)
         {
-            ImGui.Separator();
-            ImGui.TextUnformatted("Forecasts");
-            if (ImGui.Button("Hourly forecast"))
+            var style = ImGui.GetStyle();
+            var available = ImGui.GetContentRegionAvail().X;
+            var halfWidth = MathF.Floor((available - style.ItemSpacing.X) / 2);
+            var required = MathF.Max(ImGui.CalcTextSize("Hourly forecast").X, ImGui.CalcTextSize("Upcoming GATEs").X);
+            var inline = halfWidth >= required + 2 * style.FramePadding.X;
+            var size = new Vector2(inline ? halfWidth : -1, 0);
+            if (ImGui.Button("Hourly forecast", size))
                 OpenForecast(ForecastMode.Hourly, selected);
-            ImGui.SameLine();
-            if (ImGui.Button("Upcoming GATEs"))
+            if (inline)
+                ImGui.SameLine();
+            if (ImGui.Button("Upcoming GATEs", size))
                 OpenForecast(ForecastMode.Upcoming, selected);
 
             ImGui.SetNextWindowSizeConstraints(new Vector2(365, 0), new Vector2(540, float.MaxValue));
@@ -1033,19 +1087,58 @@ public sealed class Plugin : IDalamudPlugin
             }
         }
 
-        private void DrawSchedule()
+        private void DrawSchedule(DateTimeOffset now)
         {
             var progress = ReadValidationProgress();
+            var rows = ScheduleDisplay.Upcoming(now.ToUnixTimeSeconds(), plugin.config.ScheduleFilter, displayZone).ToArray();
+            if (rows.Length == 0)
+                ImGui.TextDisabled("No matching predicted GATEs in the next 24 hours.");
+            else if (ImGui.BeginTable("PredictedSchedule", 3, ImGuiTableFlags.SizingStretchProp))
+            {
+                ImGui.TableSetupColumn("Local start", ImGuiTableColumnFlags.WidthFixed, ImGui.CalcTextSize("Local start").X);
+                ImGui.TableSetupColumn("GATE", ImGuiTableColumnFlags.WidthStretch);
+                var countdownWidth = 6 * Digits.Max(digit => ImGui.CalcTextSize(digit).X) + ImGui.CalcTextSize("::").X;
+                ImGui.TableSetupColumn("In", ImGuiTableColumnFlags.WidthFixed, countdownWidth);
+                ImGui.TableHeadersRow();
+                (DateOnly Date, TimeSpan Offset)? group = null;
+                foreach (var row in rows)
+                {
+                    if (group != ScheduleDisplay.Group(row.LocalStart))
+                    {
+                        group = ScheduleDisplay.Group(row.LocalStart);
+                        ImGui.TableNextRow();
+                        ImGui.TableSetColumnIndex(1);
+                        ImGui.TextWrapped($"{row.LocalStart:ddd d MMM} · UTC{row.LocalStart:zzz}");
+                    }
+
+                    ImGui.TableNextRow();
+                    ImGui.TableSetColumnIndex(0);
+                    ImGui.TextUnformatted(row.LocalStart.ToString("HH:mm"));
+                    ImGui.TableSetColumnIndex(1);
+                    var name = scheduleNames.Value[row.Gate];
+                    ImGui.TextWrapped(row.IsNext ? $"{name} · Next" : name);
+                    ImGui.TableSetColumnIndex(2);
+                    var countdown = ScheduleDisplay.Countdown(row.LocalStart, now);
+                    var offset = ImGui.GetContentRegionAvail().X - ImGui.CalcTextSize(countdown).X;
+                    if (offset > 0)
+                        ImGui.SetCursorPosX(ImGui.GetCursorPosX() + offset);
+                    ImGui.TextUnformatted(countdown);
+                }
+                ImGui.EndTable();
+            }
+
             ImGui.TextWrapped($"{progress.Matched} matched · {progress.Mismatched} differed · {progress.Covered}/9 combinations");
-            if (progress.Mismatched > 0)
-                ImGui.TextWrapped("Keeper dialogue differs from the prediction for this game build.");
-            if (progress.Conflicting > 0)
-                ImGui.TextDisabled($"Conflicting Keeper readings excluded: {progress.Conflicting}");
-            if (progress.DriftDetected || progress.HistoryUnavailable)
-                ImGui.TextWrapped(PredictionCompatibility.SharingBlock(plugin.predictionGameBuild.Value, progress) ?? "");
+            var build = plugin.predictionGameBuild.Value;
+            if (PredictionCompatibility.SharingBlock(build, progress) is { } block)
+                ImGui.TextWrapped(block);
+            if (ImGui.CollapsingHeader("Prediction validation"))
+            {
+                ImGui.TextWrapped($"Game build {build} · Model {GatePrediction.Revision}");
+                ImGui.TextWrapped($"{progress.Observed} unique observations · {progress.Conflicting} conflicting readings");
+            }
 
             var names = scheduleNames.Value;
-            if (ImGui.TreeNode("GATE filters"))
+            if (ImGui.CollapsingHeader("GATE filters"))
             {
                 for (var index = 0; index < Gate.All.Length; index++)
                 {
@@ -1057,32 +1150,11 @@ public sealed class Plugin : IDalamudPlugin
                         plugin.Save();
                     }
                 }
-                ImGui.TreePop();
             }
-
-            var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            var current = GatePrediction.SlotAt(now);
-            var shown = 0;
-            for (var slot = current + GatePrediction.SlotSeconds; slot <= current + 86400 && shown < 6; slot += GatePrediction.SlotSeconds)
-            {
-                var gate = GatePrediction.Predict(slot);
-                var index = Array.FindIndex(Gate.All, entry => entry.Key == gate);
-                if ((plugin.config.ScheduleFilter & (1u << index)) == 0)
-                    continue;
-
-                var start = DateTimeOffset.FromUnixTimeSeconds(slot).ToLocalTime();
-                var remaining = TimeSpan.FromSeconds(slot - now);
-                ImGui.TextUnformatted($"{start:g} ({start:zzz})  {names[gate]}  ·  {remaining:hh\\:mm\\:ss}");
-                shown++;
-            }
-            if (shown == 0)
-                ImGui.TextDisabled("No matching predicted GATEs in the next 24 hours.");
         }
 
         private void DrawPreview(Announcement announcement)
         {
-            ImGui.Separator();
-            ImGui.TextUnformatted($"{announcement.DetectedName} · {announcement.DisplayTime} (Earth Time)");
             if (announcement.IsResolved)
             {
                 ImGui.TextUnformatted(Announcement.Prefix);
@@ -1098,12 +1170,6 @@ public sealed class Plugin : IDalamudPlugin
                 ImGui.TextWrapped("Preview unavailable because a required dictionary entry is missing.");
             }
 
-            if (plugin.config.Diagnostics && ImGui.TreeNode("Verify auto-translate entries"))
-            {
-                DrawEntry(announcement.Label, "GATE");
-                DrawEntry(announcement.Title, "GATE name");
-                ImGui.TreePop();
-            }
         }
 
         private static void DrawPayload(string text)
@@ -1127,9 +1193,18 @@ public sealed class Plugin : IDalamudPlugin
             return $"{action} {count} selected {channels}";
         }
 
-        private void DrawDestinations(List<Destination> destinations, Announcement? announcement)
+        private static string DestinationSummary(string names, int count, bool namesFit) =>
+            namesFit && names.Length > 0 ? names : $"{count} selected";
+
+        private void DrawDestinations(List<Destination> destinations, List<Destination> selectedDestinations, Announcement? announcement, int selectedCount)
         {
-            if (!ImGui.TreeNode("Chat destinations"))
+            const string heading = "Chat destinations · ";
+            var names = selectedDestinations.Count == selectedCount
+                ? string.Join(", ", selectedDestinations.Select(destination => destination.Name)) : "";
+            var namesFit = ImGui.CalcTextSize(heading + names).X + ImGui.GetFrameHeight() + 2 * ImGui.GetStyle().FramePadding.X
+                <= ImGui.GetContentRegionAvail().X;
+            var summary = DestinationSummary(names, selectedCount, namesFit);
+            if (!ImGui.CollapsingHeader($"{heading}{summary}###ChatDestinations"))
                 return;
             if (destinations.Count == 0)
                 ImGui.TextDisabled("Log in to select chat destinations.");
@@ -1171,7 +1246,6 @@ public sealed class Plugin : IDalamudPlugin
                     plugin.Save();
                 }
             }
-            ImGui.TreePop();
         }
 
         private bool Toggle(string label, bool current, Action<bool> set)
