@@ -315,12 +315,12 @@ public sealed class Plugin : IDalamudPlugin
         if (announcement.IsResolved && config.Diagnostics)
             Trace($"Announcement bytes: {Convert.ToHexString(announcement.Build().Encode())}");
 
+        RecordPredictionObservation(match.Gate.Key, match.StartsAt, now, match.Venue);
         if (config.Automatic)
             StartBatch(automatic: true);
         else
             OpenWindow();
 
-        RecordPredictionObservation(match.Gate.Key, match.StartsAt, now, match.Venue);
         if (announcement.Slot == 0 && config.RememberHourlyPreview(new(announcement.Character, announcement.World,
                 predictionGameBuild.Value, announcement.StartsAt.ToUnixTimeSeconds(), announcement.Gate.Key), now.ToUnixTimeSeconds()))
             Save();
@@ -438,7 +438,11 @@ public sealed class Plugin : IDalamudPlugin
                 TraceCrossWorldSlots("dispatch planning", logUnchanged: true);
             }
         }
-        var unsent = valid.Where(destination => !IsAlreadySubmitted(announcement, destination.Key)).ToList();
+        var utcNow = DateTimeOffset.UtcNow;
+        var replaceShout = automatic && config.AutomaticHourlyShout
+            && HourlyForecast.IsAutomaticShoutWindow(announcement, utcNow);
+        var unsent = valid.Where(destination => !IsAlreadySubmitted(announcement, destination.Key)
+            && (!replaceShout || destination.Key != "shout" || !HourlyForecast.WasConfirmedShoutSent(config, announcement))).ToList();
         var skipped = valid.Count - unsent.Count;
         if (unsent.Count == 0)
         {
@@ -449,18 +453,36 @@ public sealed class Plugin : IDalamudPlugin
         }
 
         var message = announcement.Build();
+        var payload = message.Encode();
+        var targets = new Queue<DispatchTarget>();
+        foreach (var destination in unsent)
+        {
+            if (replaceShout && destination.Key == "shout")
+            {
+                var preview = CreateForecastPreview(ForecastMode.Hourly);
+                var slots = preview.AutomaticShoutSlots(config, utcNow.ToUnixTimeSeconds());
+                if (CanDispatchForecast(preview, predictionValidation.GetProgress(predictionGameBuild.Value))
+                    && slots.Length > 0 && slots.All(slot => ForecastTitle(slot.Gate).Text != null))
+                {
+                    targets.Enqueue(new(destination, preview.Build(slots, ForecastTitle).Encode(), slots, preview));
+                    continue;
+                }
+            }
+            targets.Enqueue(new(destination, payload));
+        }
         Trace($"Dispatch requested for {string.Join(", ", unsent.Select(destination => destination.Command))}; "
             + $"duplicate skips: {skipped}; dry run: {config.DryRun}.");
         if (config.DryRun)
         {
-            chat.Print(new XivChatEntry { Type = XivChatType.Echo, Message = message });
+            if (targets.Any(target => target.AutomaticForecast == null))
+                chat.Print(new XivChatEntry { Type = XivChatType.Echo, Message = message });
+            foreach (var target in targets.Where(target => target.AutomaticForecast != null))
+                chat.Print(new XivChatEntry { Type = XivChatType.Echo, Message = target.AutomaticForecast!.Build(target.Slots!, ForecastTitle) });
             status = $"Dry run previewed locally for {unsent.Count} channel(s).";
             return;
         }
 
-        var payload = message.Encode();
-        batch = new Batch(new Queue<DispatchTarget>(unsent.Select(destination => new DispatchTarget(destination, payload))),
-            automatic, Environment.TickCount64 + 15000, Announcement: announcement);
+        batch = new Batch(targets, automatic, Environment.TickCount64 + 15000, Announcement: announcement);
         status = $"Sending to {unsent.Count} channel(s)…";
     }
 
@@ -499,8 +521,20 @@ public sealed class Plugin : IDalamudPlugin
         var expected = target.Destination;
         var current = ReadDestinations().Find(destination => destination.Key == expected.Key);
         var utcNow = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var automaticShout = active.Automatic && expected.Key == "shout" && active.Announcement is { } anchor
+            && (target.AutomaticForecast != null || (config.AutomaticHourlyShout
+                && HourlyForecast.IsAutomaticShoutWindow(anchor, DateTimeOffset.FromUnixTimeSeconds(utcNow))));
+        var alreadyAnnounced = automaticShout && HourlyForecast.WasConfirmedShoutSent(config, active.Announcement!);
+        if (!alreadyAnnounced && target.AutomaticForecast is { } automaticForecast
+            && (!config.AutomaticHourlyShout || !CanDispatchForecast(automaticForecast, predictionValidation.GetProgress(predictionGameBuild.Value))
+                || !automaticForecast.CanDispatchSlots(config, expected.Key, target.Slots!, utcNow)))
+        {
+            // Prediction eligibility may change between confirming the Keeper notice and reaching Shout.
+            target = new(expected, active.Announcement!.Build().Encode());
+        }
+        var deliveryForecast = target.AutomaticForecast ?? active.Forecast;
         if (current is not { Available: true } || current.Route != expected.Route || !IsSelected(current)
-            || (active.Forecast is { } forecast && target.Slots is { } slots
+            || alreadyAnnounced || (deliveryForecast is { } forecast && target.Slots is { } slots
                 ? !forecast.CanDispatchSlots(config, current.Key, slots, utcNow)
                 : IsAlreadySubmitted(active.Announcement!, current.Key)))
         {
@@ -519,10 +553,14 @@ public sealed class Plugin : IDalamudPlugin
                 active.Submitted++;
                 active.FirstSubmittedAt ??= submittedAt;
                 active.LastSubmittedAt = submittedAt;
-                Trace(active.Forecast != null ? $"Submitted forecast to {current.Command} through native chat input."
+                Trace(deliveryForecast != null ? $"Submitted forecast to {current.Command} through native chat input."
                     : $"Submitted to {current.Command} through native chat input.");
-                if (active.Forecast is { } sentForecast)
+                if (deliveryForecast is { } sentForecast)
+                {
                     config.RememberForecast(sentForecast, current.Key, target.Slots!, utcNow);
+                    if (target.AutomaticForecast != null)
+                        submittedForPending.Add(current.Key);
+                }
                 else
                     RecordSubmission(active.Announcement!, current.Key);
                 try
@@ -789,7 +827,8 @@ public sealed class Plugin : IDalamudPlugin
     }
 
     private sealed record ForecastDelivery(Destination Destination, ForecastSlot[] Slots);
-    private readonly record struct DispatchTarget(Destination Destination, byte[] Payload, ForecastSlot[]? Slots = null);
+    private readonly record struct DispatchTarget(Destination Destination, byte[] Payload, ForecastSlot[]? Slots = null,
+        ForecastPreview? AutomaticForecast = null);
 
     private sealed class Batch(Queue<DispatchTarget> remaining, bool automatic, long readyDeadline,
         Announcement? Announcement = null, ForecastPreview? Forecast = null)
@@ -910,6 +949,7 @@ public sealed class Plugin : IDalamudPlugin
 
             if (ImGui.CollapsingHeader("Advanced options"))
             {
+                Toggle("Use Hourly forecast for the :00 Shout", config.AutomaticHourlyShout, value => config.AutomaticHourlyShout = value);
                 Toggle("Prevent duplicates", config.PreventDuplicates, value => config.PreventDuplicates = value);
                 Toggle("Only in the Gold Saucer", config.GoldSaucerOnly, value => config.GoldSaucerOnly = value);
                 Toggle("Diagnostics", config.Diagnostics, value => config.Diagnostics = value);

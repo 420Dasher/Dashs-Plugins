@@ -7,6 +7,7 @@ public sealed class Configuration : IPluginConfiguration
     public int Version { get; set; }
     public bool Enabled { get; set; } = true;
     public bool Automatic { get; set; }
+    public bool AutomaticHourlyShout { get; set; }
     public bool PreventDuplicates { get; set; } = true;
     public bool GoldSaucerOnly { get; set; } = true;
     public bool Diagnostics { get; set; }
