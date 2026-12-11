@@ -53,6 +53,12 @@ internal sealed record ForecastPreview(ForecastMode Mode, ulong Character, uint 
         approved.Length > 0 && approved.All(slot => slot.StartsAt > now)
         && approved.SequenceEqual(SlotsFor(settings, key, now));
 
+    internal ForecastSlot[] AutomaticSlots(Configuration settings, string destination, long now)
+    {
+        var slots = SlotsFor(settings, destination, now);
+        return LiveAnchor != null && slots is [{ Confirmed: true }, ..] ? slots : [];
+    }
+
     internal bool IsKeeperConfirmed(ForecastSlot slot, Configuration settings, Announcement? pending)
     {
         if (Mode == ForecastMode.Hourly)
