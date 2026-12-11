@@ -288,8 +288,13 @@ public sealed class Plugin : IDalamudPlugin
         var same = pending != null && pending.Character == announcement.Character && pending.World == announcement.World
             && pending.StartsAt == announcement.StartsAt && pending.Gate == announcement.Gate;
         var ticks = Environment.TickCount64;
-        if (same && ticks - lastDetection < RepeatDetectionWindowMs)
+        var elapsed = ticks - lastDetection;
+        if (same && elapsed < RepeatDetectionWindowMs)
+        {
+            if (config.Diagnostics)
+                TraceDispatchDecision(announcement, "Keeper", $"skipped repeat after {elapsed} ms (window {RepeatDetectionWindowMs} ms)");
             return;
+        }
 
         lastDetection = ticks;
         if (!same)
@@ -299,6 +304,7 @@ public sealed class Plugin : IDalamudPlugin
         }
         else if (batch != null)
         {
+            TraceDispatchDecision(announcement, "Keeper", "skipped because a dispatch is already in progress");
             return;
         }
         else if (!config.PreventDuplicates)
@@ -319,7 +325,10 @@ public sealed class Plugin : IDalamudPlugin
         if (config.Automatic)
             StartBatch(automatic: true);
         else
+        {
             OpenWindow();
+            TraceDispatchDecision(announcement, "Keeper", "opened manual preview; automatic dispatch was not queued");
+        }
 
         if (announcement.Slot == 0 && config.RememberHourlyPreview(new(announcement.Character, announcement.World,
                 predictionGameBuild.Value, announcement.StartsAt.ToUnixTimeSeconds(), announcement.Gate.Key), now.ToUnixTimeSeconds()))
@@ -350,8 +359,16 @@ public sealed class Plugin : IDalamudPlugin
 
     private bool IsSelected(Destination destination) => Selected?.Contains(destination.Key) == true;
 
-    private bool CanUse(Announcement announcement) => InAnnouncementContext(announcement) && announcement.IsResolved
-        && announcement.StartsAt > DateTimeOffset.UtcNow;
+    private bool CanUse(Announcement announcement) => DispatchBlock(announcement) == null;
+
+    private string? DispatchBlock(Announcement announcement)
+    {
+        if (!InAnnouncementContext(announcement))
+            return "the current game context does not allow this announcement";
+        if (!announcement.IsResolved)
+            return "a required auto-translate entry is unavailable";
+        return announcement.StartsAt <= DateTimeOffset.UtcNow ? "the scheduled start has passed" : null;
+    }
 
     private bool InAnnouncementContext(Announcement announcement) => InContext
         && announcement.Character == player.ContentId && announcement.World == player.CurrentWorld.RowId;
@@ -424,8 +441,23 @@ public sealed class Plugin : IDalamudPlugin
 
     private void StartBatch(bool automatic)
     {
-        if (batch != null || pending is not { } announcement || !CanUse(announcement))
+        var trigger = automatic ? "Keeper" : "manual";
+        if (batch != null)
+        {
+            TraceDispatchDecision(pending, trigger, "skipped because a dispatch is already in progress");
             return;
+        }
+        if (pending is not { } announcement)
+        {
+            TraceDispatchDecision(null, trigger, "skipped because there is no pending Keeper announcement");
+            return;
+        }
+        if (DispatchBlock(announcement) is { } block)
+        {
+            if (config.Diagnostics)
+                TraceDispatchDecision(announcement, trigger, $"skipped because {block}");
+            return;
+        }
 
         var valid = ReadDestinations().Where(destination => destination.Available && IsSelected(destination)).ToList();
         if (config.Diagnostics && Selected is { } selected)
@@ -448,7 +480,7 @@ public sealed class Plugin : IDalamudPlugin
         {
             status = skipped > 0 ? "Duplicate prevented. Already submitted to every selected, available channel."
                 : "Select an available destination to send.";
-            Trace(status);
+            TraceDispatchDecision(announcement, trigger, status);
             return;
         }
 
@@ -481,11 +513,18 @@ public sealed class Plugin : IDalamudPlugin
                 .DistinctBy(target => Convert.ToHexString(target.Payload)))
                 chat.Print(new XivChatEntry { Type = XivChatType.Echo, Message = target.AutomaticForecast!.Build(target.Slots!, ForecastTitle) });
             status = $"Dry run previewed locally for {unsent.Count} channel(s).";
+            TraceDispatchDecision(announcement, trigger, status);
             return;
         }
 
         batch = new Batch(targets, automatic, Environment.TickCount64 + 15000, Announcement: announcement);
         status = $"Sending to {unsent.Count} channel(s)…";
+        if (config.Diagnostics)
+        {
+            var forecasts = targets.Count(target => target.AutomaticForecast != null);
+            TraceDispatchDecision(announcement, trigger,
+                $"queued {targets.Count} channel(s), {forecasts} Hourly forecast(s) and {targets.Count - forecasts} single-GATE announcement(s)");
+        }
     }
 
     private void OnFrame(IFramework _)
@@ -802,6 +841,15 @@ public sealed class Plugin : IDalamudPlugin
     {
         if (config.Diagnostics)
             log.Info(message);
+    }
+
+    private void TraceDispatchDecision(Announcement? announcement, string trigger, string decision)
+    {
+        if (!config.Diagnostics)
+            return;
+
+        var gate = announcement == null ? "no pending GATE" : $"{announcement.DetectedName} at {announcement.StartsAt:O}";
+        log.Info($"Dispatch decision ({trigger}, {gate}): automatic={config.Automatic}, hourly={config.AutomaticHourlyShout}. {decision}");
     }
 
     public void Dispose()
