@@ -213,5 +213,35 @@
   "DownloadLinkUpdate": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/main/plugins/GateAnnouncer/latest.zip",
   "DownloadLinkTesting": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/testing/plugins/GateAnnouncer/latest.zip",
   "LastUpdate": 1796988475
+},
+{
+  "Author": "Dash + AI",
+  "Name": "YouTubeTrackHonorific",
+  "InternalName": "YouTubeTrackHonorific",
+  "AssemblyVersion": "0.0.0.0",
+  "TestingAssemblyVersion": "0.0.1.0",
+  "Description": "DEV1 testing-only playback diagnostics. Reports redacted Windows media session changes.",
+  "Punchline": "Inspect Windows media playback in Dalamud.",
+  "Changelog": "Initial testing-only build.",
+  "TestingChangelog": "DEV1 adds Firefox-first Windows media playback diagnostics. Use /yth to inspect redacted session and metadata changes in Dalamud.",
+  "ApplicableVersion": "any",
+  "Tags": [
+    "youtube",
+    "diagnostics",
+    "media"
+  ],
+  "DalamudApiLevel": 15,
+  "TestingDalamudApiLevel": 15,
+  "LoadRequiredState": 0,
+  "LoadSync": false,
+  "CanUnloadAsync": false,
+  "LoadPriority": 0,
+  "AcceptsFeedback": true,
+  "IsHide": false,
+  "IsTestingExclusive": true,
+  "DownloadLinkInstall": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/testing/plugins/YouTubeTrackHonorific/latest.zip",
+  "DownloadLinkUpdate": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/testing/plugins/YouTubeTrackHonorific/latest.zip",
+  "DownloadLinkTesting": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/testing/plugins/YouTubeTrackHonorific/latest.zip",
+  "LastUpdate": 1797020862
 }
 ]
