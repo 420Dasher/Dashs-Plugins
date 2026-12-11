@@ -193,11 +193,11 @@
   "Name": "GateAnnouncer",
   "InternalName": "GateAnnouncer",
   "AssemblyVersion": "0.1.2.1",
-  "TestingAssemblyVersion": "0.1.2.1",
+  "TestingAssemblyVersion": "0.1.2.2",
   "Description": "Share Keeper-confirmed Gold Saucer GATE announcements and manually preview and send Hourly or Upcoming GATEs forecasts.",
   "Punchline": "Keeper-confirmed GATE announcements and manual forecasts.",
   "Changelog": "Send the opt-in automatic Hourly forecast to all selected, available channels after a fresh Keeper confirmation from :50 until :00. Each channel uses its manual forecast wording and independent duplicate protection.",
-  "TestingChangelog": "Send the opt-in automatic Hourly forecast to all selected, available channels after a fresh Keeper confirmation from :50 until :00. Each channel uses its manual forecast wording and independent duplicate protection.",
+  "TestingChangelog": "With Diagnostics enabled, record automatic announcement and Hourly forecast settings and why a Keeper confirmation opened a preview, skipped dispatch, or queued a batch.",
   "ApplicableVersion": "any",
   "Tags": ["gold saucer","gate","chat","forecast","schedule"],
   "DalamudApiLevel": 15,
@@ -212,6 +212,6 @@
   "DownloadLinkInstall": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/main/plugins/GateAnnouncer/latest.zip",
   "DownloadLinkUpdate": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/main/plugins/GateAnnouncer/latest.zip",
   "DownloadLinkTesting": "https://raw.githubusercontent.com/420Dasher/Dashs-Plugins/testing/plugins/GateAnnouncer/latest.zip",
-  "LastUpdate": 1796954094
+  "LastUpdate": 1796988475
 }
 ]
