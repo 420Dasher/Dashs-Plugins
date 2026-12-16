@@ -40,14 +40,20 @@ internal sealed record ForecastPreview(ForecastMode Mode, ulong Character, uint 
 
     internal bool IsFresh(long now) => Slots[0].StartsAt > now;
 
-    internal ForecastSlot[] SlotsFor(Configuration settings, string key, long now)
-    {
-        var eligible = Slots.Where(slot => slot.StartsAt > now
-            && !settings.HasForecastCoverage(Character, World, key, slot.StartsAt, slot.Confirmed)
-            && !settings.WasSingleSlotSubmitted(Character, World, key, slot.StartsAt)).ToArray();
-        // The hourly message needs a new prediction to share. A lone confirmation belongs to the single-GATE workflow.
-        return Mode == ForecastMode.Hourly && eligible.All(slot => slot.Confirmed) ? [] : eligible;
-    }
+    internal bool HourlyAlreadySubmitted(Configuration settings, string destination) =>
+        Mode == ForecastMode.Hourly && settings.HasCompletedHourly(Character, World, destination, Slots[0].StartsAt);
+
+    internal string? SlotSuppression(Configuration settings, string key, ForecastSlot slot, long now) =>
+        Mode == ForecastMode.Hourly
+            ? !IsFresh(now) ? "hour already started" : HourlyAlreadySubmitted(settings, key) ? "complete Hourly already submitted" : null
+            : slot.StartsAt <= now ? "slot already started"
+                : settings.WasSingleSlotSubmitted(Character, World, key, slot.StartsAt) ? "single announcement already submitted"
+                : settings.HasForecastCoverage(Character, World, key, slot.StartsAt, slot.Confirmed) ? "already shared as a forecast" : null;
+
+    internal ForecastSlot[] SlotsFor(Configuration settings, string key, long now) =>
+        Mode == ForecastMode.Hourly
+            ? SlotSuppression(settings, key, Slots[0], now) == null ? Slots : []
+            : Slots.Where(slot => SlotSuppression(settings, key, slot, now) == null).ToArray();
 
     internal bool CanDispatchSlots(Configuration settings, string key, ForecastSlot[] approved, long now) =>
         approved.Length > 0 && approved.All(slot => slot.StartsAt > now)
@@ -56,7 +62,9 @@ internal sealed record ForecastPreview(ForecastMode Mode, ulong Character, uint 
     internal ForecastSlot[] AutomaticSlots(Configuration settings, string destination, long now)
     {
         var slots = SlotsFor(settings, destination, now);
-        return LiveAnchor != null && slots is [{ Confirmed: true }, ..] ? slots : [];
+        return LiveAnchor is { } anchor
+            && HourlyForecast.IsUpcomingConfirmation(anchor, DateTimeOffset.FromUnixTimeSeconds(now))
+            && slots is [{ Confirmed: true }, _, _] ? slots : [];
     }
 
     internal bool IsKeeperConfirmed(ForecastSlot slot, Configuration settings, Announcement? pending)
