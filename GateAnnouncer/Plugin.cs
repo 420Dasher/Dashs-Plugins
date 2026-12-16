@@ -90,6 +90,7 @@ public sealed class Plugin : IDalamudPlugin
         this.targets = targets;
 
         config = pluginInterface.GetPluginConfig() as Configuration ?? new Configuration();
+        config.MigrateHourlyHistory(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
         predictionGameBuild = new(() => data.GameData.Repositories.TryGetValue("ffxiv", out var game)
             ? game.Version ?? "unknown" : "unknown");
         forecastTitles = new(() => GateDialogue.ReadForecastTitles(data, client.ClientLanguage));
@@ -378,6 +379,7 @@ public sealed class Plugin : IDalamudPlugin
 
     private bool CanUseForecast(Announcement anchor, PredictionValidation.Progress progress) =>
         forecastAnchor == anchor && pending == anchor && CanUse(anchor)
+        && HourlyForecast.IsUpcomingConfirmation(anchor, DateTimeOffset.UtcNow)
         && HourlyForecast.CanShare(anchor, predictionGameBuild.Value, progress);
 
     private ForecastPreview CreateForecastPreview(ForecastMode mode)
@@ -408,22 +410,42 @@ public sealed class Plugin : IDalamudPlugin
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         if (batch != null || approved.Count == 0 || !preview.IsFresh(now)
             || !CanDispatchForecast(preview, predictionValidation.GetProgress(predictionGameBuild.Value)))
+        {
+            foreach (var delivery in approved)
+                TraceForecastPlan(preview, delivery.Destination, [], now, "forecast is no longer ready to send");
             return false;
+        }
 
         var destinations = ReadDestinations();
+        if (config.Diagnostics)
+        {
+            foreach (var destination in destinations.Where(IsSelected))
+            {
+                if (approved.Any(delivery => delivery.Destination.Key == destination.Key))
+                    continue;
+                var slots = preview.SlotsFor(config, destination.Key, now);
+                var reason = !destination.Available ? "destination unavailable" : slots.Length == 0 ? null
+                    : slots.Any(slot => ForecastTitle(slot.Gate).Text == null)
+                        ? "auto-translate unavailable" : "destination excluded from confirmation";
+                TraceForecastPlan(preview, destination, [], now, reason);
+            }
+        }
         var targets = new Queue<DispatchTarget>();
         foreach (var delivery in approved)
         {
             var destination = destinations.Find(entry => entry.Key == delivery.Destination.Key);
             if (destination is not { Available: true } || destination.Route != delivery.Destination.Route || !IsSelected(destination)
-                || !delivery.Slots.SequenceEqual(preview.SlotsFor(config, destination.Key, now))
+                || !preview.CanDispatchSlots(config, destination.Key, delivery.Slots, now)
                 || delivery.Slots.Any(slot => ForecastTitle(slot.Gate).Text == null))
             {
+                TraceForecastPlan(preview, delivery.Destination, [], now, "approved message or destination changed");
                 nextDestinationRefresh = 0;
                 return false;
             }
             targets.Enqueue(new(destination, preview.Build(delivery.Slots, ForecastTitle).Encode(), delivery.Slots));
         }
+        foreach (var delivery in approved)
+            TraceForecastPlan(preview, delivery.Destination, delivery.Slots, now);
 
         if (config.DryRun)
         {
@@ -459,7 +481,8 @@ public sealed class Plugin : IDalamudPlugin
             return;
         }
 
-        var valid = ReadDestinations().Where(destination => destination.Available && IsSelected(destination)).ToList();
+        var selectedDestinations = ReadDestinations().Where(IsSelected).ToList();
+        var valid = selectedDestinations.Where(destination => destination.Available).ToList();
         if (config.Diagnostics && Selected is { } selected)
         {
             var unavailableCrossWorld = selected.Count(key => key.StartsWith("cwls:", StringComparison.Ordinal))
@@ -471,39 +494,56 @@ public sealed class Plugin : IDalamudPlugin
             }
         }
         var utcNow = DateTimeOffset.UtcNow;
+        var now = utcNow.ToUnixTimeSeconds();
         var replaceWithHourly = automatic && config.AutomaticHourlyShout
-            && HourlyForecast.IsAutomaticWindow(announcement, utcNow);
-        var unsent = valid.Where(destination => !IsAlreadySubmitted(announcement, destination.Key)
-            && (!replaceWithHourly || !HourlyForecast.WasConfirmedSlotSent(config, announcement, destination.Key))).ToList();
-        var skipped = valid.Count - unsent.Count;
-        if (unsent.Count == 0)
+            && HourlyForecast.IsUpcomingConfirmation(announcement, utcNow);
+        var message = announcement.Build();
+        var payload = message.Encode();
+        var targets = new Queue<DispatchTarget>();
+        var preview = replaceWithHourly ? CreateForecastPreview(ForecastMode.Hourly) : null;
+        string? forecastBlock = null;
+        if (preview != null)
+        {
+            var progress = predictionValidation.GetProgress(predictionGameBuild.Value);
+            if (!CanDispatchForecast(preview, progress))
+                forecastBlock = PredictionCompatibility.SharingBlock(preview.GameBuild, progress)
+                    ?? "the live Keeper notice or prediction does not match";
+            foreach (var destination in selectedDestinations.Where(destination => !destination.Available))
+                TraceForecastPlan(preview, destination, [], now, "destination unavailable");
+        }
+        foreach (var destination in valid)
+        {
+            if (replaceWithHourly && config.HasCompletedHourly(announcement.Character, announcement.World,
+                    destination.Key, announcement.StartsAt.ToUnixTimeSeconds()))
+            {
+                if (preview != null)
+                    TraceForecastPlan(preview, destination, [], now, "complete Hourly already submitted");
+                continue;
+            }
+            if (preview != null)
+            {
+                var slots = forecastBlock == null ? preview.AutomaticSlots(config, destination.Key, now) : [];
+                if (slots.Length > 0 && slots.All(slot => ForecastTitle(slot.Gate).Text != null))
+                {
+                    targets.Enqueue(new(destination, preview.Build(slots, ForecastTitle).Encode(), slots, preview));
+                    TraceForecastPlan(preview, destination, slots, now);
+                    continue;
+                }
+                TraceForecastPlan(preview, destination, [], now, forecastBlock
+                    ?? (slots.Length == 0 ? "no live Keeper confirmation" : "auto-translate unavailable"));
+            }
+            if (!IsAlreadySubmitted(announcement, destination.Key))
+                targets.Enqueue(new(destination, payload));
+        }
+        var skipped = valid.Count - targets.Count;
+        if (targets.Count == 0)
         {
             status = skipped > 0 ? "Duplicate prevented. Already submitted to every selected, available channel."
                 : "Select an available destination to send.";
             TraceDispatchDecision(announcement, trigger, status);
             return;
         }
-
-        var message = announcement.Build();
-        var payload = message.Encode();
-        var targets = new Queue<DispatchTarget>();
-        var preview = replaceWithHourly ? CreateForecastPreview(ForecastMode.Hourly) : null;
-        if (preview != null && !CanDispatchForecast(preview, predictionValidation.GetProgress(predictionGameBuild.Value)))
-            preview = null;
-        foreach (var destination in unsent)
-        {
-            if (preview != null)
-            {
-                var slots = preview.AutomaticSlots(config, destination.Key, utcNow.ToUnixTimeSeconds());
-                if (slots.Length > 0 && slots.All(slot => ForecastTitle(slot.Gate).Text != null))
-                {
-                    targets.Enqueue(new(destination, preview.Build(slots, ForecastTitle).Encode(), slots, preview));
-                    continue;
-                }
-            }
-            targets.Enqueue(new(destination, payload));
-        }
-        Trace($"Dispatch requested for {string.Join(", ", unsent.Select(destination => destination.Command))}; "
+        Trace($"Dispatch requested for {string.Join(", ", targets.Select(target => target.Destination.Command))}; "
             + $"duplicate skips: {skipped}; dry run: {config.DryRun}.");
         if (config.DryRun)
         {
@@ -512,13 +552,13 @@ public sealed class Plugin : IDalamudPlugin
             foreach (var target in targets.Where(target => target.AutomaticForecast != null)
                 .DistinctBy(target => Convert.ToHexString(target.Payload)))
                 chat.Print(new XivChatEntry { Type = XivChatType.Echo, Message = target.AutomaticForecast!.Build(target.Slots!, ForecastTitle) });
-            status = $"Dry run previewed locally for {unsent.Count} channel(s).";
+            status = $"Dry run previewed locally for {targets.Count} channel(s).";
             TraceDispatchDecision(announcement, trigger, status);
             return;
         }
 
         batch = new Batch(targets, automatic, Environment.TickCount64 + 15000, Announcement: announcement);
-        status = $"Sending to {unsent.Count} channel(s)…";
+        status = $"Sending to {targets.Count} channel(s)…";
         if (config.Diagnostics)
         {
             var forecasts = targets.Count(target => target.AutomaticForecast != null);
@@ -562,48 +602,54 @@ public sealed class Plugin : IDalamudPlugin
         var expected = target.Destination;
         var current = ReadDestinations().Find(destination => destination.Key == expected.Key);
         var utcNow = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        var automaticHourly = active.Automatic && active.Announcement is { } anchor
-            && (target.AutomaticForecast != null || (config.AutomaticHourlyShout
-                && HourlyForecast.IsAutomaticWindow(anchor, DateTimeOffset.FromUnixTimeSeconds(utcNow))));
-        var alreadyAnnounced = automaticHourly && HourlyForecast.WasConfirmedSlotSent(config, active.Announcement!, expected.Key);
+        var plannedForecast = target.AutomaticForecast ?? active.Forecast;
+        var alreadyAnnounced = target.AutomaticForecast?.HourlyAlreadySubmitted(config, expected.Key) == true
+            || (active.Automatic && config.AutomaticHourlyShout && active.Announcement is { Slot: 0 } anchor
+                && config.HasCompletedHourly(anchor.Character, anchor.World, expected.Key, anchor.StartsAt.ToUnixTimeSeconds()));
         if (!alreadyAnnounced && target.AutomaticForecast is { } automaticForecast
             && (!config.AutomaticHourlyShout || !CanDispatchForecast(automaticForecast, predictionValidation.GetProgress(predictionGameBuild.Value))
                 || !automaticForecast.CanDispatchSlots(config, expected.Key, target.Slots!, utcNow)))
         {
             // Prediction eligibility may change before a destination is reached.
+            TraceForecastPlan(automaticForecast, expected, [], utcNow, "forecast eligibility changed before submission");
             target = new(expected, active.Announcement!.Build().Encode());
         }
         var deliveryForecast = target.AutomaticForecast ?? active.Forecast;
-        if (current is not { Available: true } || current.Route != expected.Route || !IsSelected(current)
-            || alreadyAnnounced || (deliveryForecast is { } forecast && target.Slots is { } slots
-                ? !forecast.CanDispatchSlots(config, current.Key, slots, utcNow)
-                : IsAlreadySubmitted(active.Announcement!, current.Key)))
+        var blocked = current is not { Available: true } || current.Route != expected.Route || !IsSelected(current)
+            ? "destination unavailable or changed" : alreadyAnnounced ? "complete Hourly already submitted"
+            : deliveryForecast is { } forecast && target.Slots is { } slots
+                ? forecast.CanDispatchSlots(config, expected.Key, slots, utcNow) ? null : "approved slots changed before submission"
+                : IsAlreadySubmitted(active.Announcement!, expected.Key) ? "single announcement already submitted" : null;
+        if (blocked != null)
         {
             active.Skipped++;
-            Trace($"Skipped {expected.Command} because the destination or approved message is no longer available.");
+            Trace($"Skipped {expected.Command} because {blocked}.");
+            if (plannedForecast != null)
+                TraceForecastPlan(plannedForecast, expected, [], utcNow, blocked);
             if (expected.Key.StartsWith("cwls:", StringComparison.Ordinal))
                 TraceCrossWorldSlots($"during dispatch skip for {expected.Command}", logUnchanged: true);
         }
         else
         {
+            var destination = current!;
             active.ChatReadyDeadline = now + 15000;
             try
             {
                 var submittedAt = Environment.TickCount64;
-                NativeChat.Submit(current.Command, target.Payload);
+                NativeChat.Submit(destination.Command, target.Payload);
                 active.Submitted++;
                 active.FirstSubmittedAt ??= submittedAt;
                 active.LastSubmittedAt = submittedAt;
-                Trace(deliveryForecast != null ? $"Submitted forecast to {current.Command} through native chat input."
-                    : $"Submitted to {current.Command} through native chat input.");
+                Trace(deliveryForecast != null ? $"Submitted forecast to {destination.Command} through native chat input."
+                    : $"Submitted to {destination.Command} through native chat input.");
                 if (deliveryForecast is { } sentForecast)
                 {
-                    config.RememberForecast(sentForecast, current.Key, target.Slots!, utcNow);
+                    config.RememberForecast(sentForecast, destination.Key, target.Slots!, utcNow);
                     if (target.AutomaticForecast != null)
-                        submittedForPending.Add(current.Key);
+                        submittedForPending.Add(destination.Key);
                 }
                 else
-                    RecordSubmission(active.Announcement!, current.Key);
+                    RecordSubmission(active.Announcement!, destination.Key);
                 try
                 {
                     Save();
@@ -612,13 +658,13 @@ public sealed class Plugin : IDalamudPlugin
                 catch (Exception ex)
                 {
                     active.HistorySaveFailed = true;
-                    log.Error(ex, $"GateAnnouncer submitted to {current.Command}, but could not save announcement history.");
+                    log.Error(ex, $"GateAnnouncer submitted to {destination.Command}, but could not save announcement history.");
                 }
             }
             catch (Exception ex)
             {
                 active.Failed++;
-                log.Error(ex, $"GateAnnouncer dispatch failed for {current.Command}.");
+                log.Error(ex, $"GateAnnouncer dispatch failed for {destination.Command}.");
             }
         }
 
@@ -791,6 +837,13 @@ public sealed class Plugin : IDalamudPlugin
     {
         if (batch is not { } active)
             return;
+        if (config.Diagnostics)
+        {
+            var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            foreach (var target in active.Remaining)
+                if ((target.AutomaticForecast ?? active.Forecast) is { } preview)
+                    TraceForecastPlan(preview, target.Destination, [], now, reason);
+        }
         batch = null;
         status = $"{reason} {BatchSummary(active)}.";
         Trace(status);
@@ -850,6 +903,25 @@ public sealed class Plugin : IDalamudPlugin
 
         var gate = announcement == null ? "no pending GATE" : $"{announcement.DetectedName} at {announcement.StartsAt:O}";
         log.Info($"Dispatch decision ({trigger}, {gate}): automatic={config.Automatic}, hourly={config.AutomaticHourlyShout}. {decision}");
+    }
+
+    private void TraceForecastPlan(ForecastPreview preview, Destination destination, ForecastSlot[] included, long now,
+        string? blocked = null)
+    {
+        if (!config.Diagnostics)
+            return;
+
+        var start = DateTimeOffset.FromUnixTimeSeconds(preview.Slots[0].StartsAt);
+        var decisions = preview.Slots.Select(slot =>
+        {
+            var label = DateTimeOffset.FromUnixTimeSeconds(slot.StartsAt).ToString(":mm", System.Globalization.CultureInfo.InvariantCulture);
+            if (!included.Contains(slot))
+                return $"{label} excluded ({blocked ?? preview.SlotSuppression(config, destination.Key, slot, now) ?? "not selected"})";
+            var covered = config.HasForecastCoverage(preview.Character, preview.World, destination.Key, slot.StartsAt, confirmed: false)
+                || config.WasSingleSlotSubmitted(preview.Character, preview.World, destination.Key, slot.StartsAt);
+            return covered ? $"{label} included (previously shared slot)" : $"{label} included";
+        });
+        log.Info($"{preview.Mode} forecast {start:O} to {destination.Command}: {string.Join(", ", decisions)}.");
     }
 
     public void Dispose()
@@ -1106,12 +1178,13 @@ public sealed class Plugin : IDalamudPlugin
             {
                 var slots = preview.SlotsFor(plugin.config, destination.Key, now);
                 var covered = preview.Slots.Count(slot => plugin.config.HasForecastCoverage(preview.Character,
-                    preview.World, destination.Key, slot.StartsAt, slot.Confirmed));
+                    preview.World, destination.Key, slot.StartsAt, confirmed: false));
+                var hourlySent = preview.HourlyAlreadySubmitted(plugin.config, destination.Key);
                 var resolved = slots.All(slot => plugin.ForecastTitle(slot.Gate).Text != null);
-                var eligible = destination.Available && slots.Length > 0 && resolved;
+                var eligible = canShare && destination.Available && slots.Length > 0 && resolved;
                 var enabledForSend = forecastChannels.Contains(destination.Key);
                 ImGui.PushID(destination.Command);
-                ImGui.BeginDisabled(!eligible || !canShare);
+                ImGui.BeginDisabled(!eligible);
                 if (ImGui.Checkbox($"{destination.Name} ({destination.Command})", ref enabledForSend))
                 {
                     if (enabledForSend)
@@ -1121,8 +1194,11 @@ public sealed class Plugin : IDalamudPlugin
                 }
                 ImGui.EndDisabled();
                 ImGui.SameLine();
-                ImGui.TextDisabled(covered > 0 ? $"{covered} forecasted" : !destination.Available ? "Unavailable"
-                    : !resolved ? "Auto-translate unavailable" : eligible ? $"{slots.Length} available" : "No new slots");
+                ImGui.TextDisabled(hourlySent ? "Hourly already submitted" : !destination.Available ? "Unavailable"
+                    : !resolved ? "Auto-translate unavailable"
+                    : preview.Mode == ForecastMode.Hourly && covered > 0 ? $"{covered} previously forecast · full hour included"
+                    : eligible ? $"{slots.Length} available"
+                    : covered > 0 ? $"{covered} previously forecast" : canShare ? "No new slots" : "Review only");
                 ImGui.PopID();
 
                 if (eligible && enabledForSend)
