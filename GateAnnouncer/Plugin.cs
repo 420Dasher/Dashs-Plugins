@@ -41,6 +41,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly IPluginLog log;
     private readonly ISeStringEvaluator evaluator;
     private readonly ITargetManager targets;
+    private readonly ISigScanner sigScanner;
     private readonly Configuration config;
     private readonly PredictionValidation predictionValidation;
     private readonly Lazy<string> predictionGameBuild;
@@ -56,6 +57,7 @@ public sealed class Plugin : IDalamudPlugin
     private Announcement? forecastAnchor;
     private uint forecastContext;
     private Batch? batch;
+    private TimingDiagnostics? timingDiagnostics;
     private long nextTalkRead;
     private long lastDetection;
     private long nextDestinationRefresh;
@@ -74,7 +76,7 @@ public sealed class Plugin : IDalamudPlugin
 
     public Plugin(IDalamudPluginInterface pluginInterface, IAddonLifecycle lifecycle, IChatGui chat,
         IClientState client, ICommandManager commands, IDataManager data, IFramework framework, IPlayerState player,
-        IPluginLog log, ISeStringEvaluator evaluator, ITargetManager targets, ICondition conditions)
+        IPluginLog log, ISeStringEvaluator evaluator, ITargetManager targets, ICondition conditions, ISigScanner sigScanner)
     {
         this.pluginInterface = pluginInterface;
         this.lifecycle = lifecycle;
@@ -88,6 +90,7 @@ public sealed class Plugin : IDalamudPlugin
         this.log = log;
         this.evaluator = evaluator;
         this.targets = targets;
+        this.sigScanner = sigScanner;
 
         config = pluginInterface.GetPluginConfig() as Configuration ?? new Configuration();
         config.MigrateHourlyHistory(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
@@ -569,6 +572,8 @@ public sealed class Plugin : IDalamudPlugin
 
     private void OnFrame(IFramework _)
     {
+        if (timingDiagnostics != null)
+            SampleTiming();
         UpdateCrossWorldLinkshells();
         if (config.Diagnostics && Environment.TickCount64 >= nextCrossWorldDiagnosticPoll)
         {
@@ -851,6 +856,7 @@ public sealed class Plugin : IDalamudPlugin
 
     private void OnTerritoryChanged(uint territory)
     {
+        timingDiagnostics?.Reset();
         forecastContext++;
         forecastAnchor = null;
         CloseOwnedCrossWorldPanel();
@@ -890,6 +896,51 @@ public sealed class Plugin : IDalamudPlugin
     }
 
     private void Save() => pluginInterface.SavePluginConfig(config);
+
+    private void SetTimingDiagnostics(bool enabled)
+    {
+        if (!enabled)
+        {
+            timingDiagnostics = null;
+            log.Info("Timing capture disabled.");
+            return;
+        }
+        try
+        {
+            timingDiagnostics = new TimingDiagnostics(predictionGameBuild.Value, sigScanner, log);
+        }
+        catch (Exception ex)
+        {
+            timingDiagnostics = null;
+            log.Warning(ex, "Unable to initialize temporary timing diagnostics.");
+        }
+    }
+
+    private void SampleTiming()
+    {
+        try
+        {
+            var now = DateTimeOffset.UtcNow;
+            var ticks = Environment.TickCount64;
+            var inSaucer = client.IsLoggedIn && player.IsLoaded && client.TerritoryType == GateDialogue.GoldSaucer;
+            if (timingDiagnostics is not { } timing || !timing.ShouldSample(now, ticks, inSaucer))
+                return;
+
+            var progress = predictionValidation.GetProgress(predictionGameBuild.Value);
+            timing.ObserveFrame(now, ticks, player.CurrentWorld.RowId, new(
+                GatePrediction.SlotAt(now.ToUnixTimeSeconds()), pending?.StartsAt.ToUnixTimeSeconds(), pending?.Gate.Key,
+                pending != null && pending.StartsAt <= now, pending == null ? "no Keeper notice" : DispatchBlock(pending),
+                forecastAnchor?.StartsAt.ToUnixTimeSeconds(), forecastAnchor != null && CanUseForecast(forecastAnchor, progress),
+                InContext && PredictionCompatibility.SharingBlock(predictionGameBuild.Value, progress) == null,
+                batch != null, window.IsOpen, config.Automatic, config.AutomaticHourlyShout, config.DryRun));
+        }
+        catch (Exception ex)
+        {
+            timingDiagnostics = null;
+            log.Warning(ex, "Temporary timing diagnostics stopped after an observation error.");
+        }
+    }
+
     private void Trace(string message)
     {
         if (config.Diagnostics)
@@ -1044,7 +1095,8 @@ public sealed class Plugin : IDalamudPlugin
                 var age = announcement.StartsAt <= utcNow ? "Started" : $"in {ScheduleDisplay.Countdown(announcement.StartsAt, utcNow)}";
                 ImGui.TextUnformatted($"{local:t} local · {age}");
             }
-            ImGui.BeginDisabled(announcement == null || !plugin.CanUse(announcement) || plugin.batch != null || validCount == 0);
+            var singleDisabled = announcement == null || !plugin.CanUse(announcement) || plugin.batch != null || validCount == 0;
+            ImGui.BeginDisabled(singleDisabled);
             var label = SendButtonLabel(config.DryRun, validCount, selectedCount);
             if (ImGui.CalcTextSize(label).X + 2 * ImGui.GetStyle().FramePadding.X > ImGui.GetContentRegionAvail().X)
                 label = config.DryRun ? $"Preview locally ({validCount}/{selectedCount})" : $"Send announcement ({validCount}/{selectedCount})";
@@ -1060,7 +1112,7 @@ public sealed class Plugin : IDalamudPlugin
 
             ImGui.Separator();
             ImGui.TextUnformatted("Predicted GATEs");
-            DrawSchedule(utcNow);
+            DrawSchedule(utcNow, announcement, !singleDisabled, validCount);
             if (ImGui.CollapsingHeader("Announcement details"))
             {
                 if (announcement != null)
@@ -1075,6 +1127,11 @@ public sealed class Plugin : IDalamudPlugin
                 Toggle("Prevent duplicates", config.PreventDuplicates, value => config.PreventDuplicates = value);
                 Toggle("Only in the Gold Saucer", config.GoldSaucerOnly, value => config.GoldSaucerOnly = value);
                 Toggle("Diagnostics", config.Diagnostics, value => config.Diagnostics = value);
+                var timingEnabled = plugin.timingDiagnostics != null;
+                if (ImGui.Checkbox("Timing diagnostics (this session)", ref timingEnabled))
+                    plugin.SetTimingDiagnostics(timingEnabled);
+                if (plugin.timingDiagnostics != null && ImGui.Button("Mark visible GATE activation"))
+                    plugin.timingDiagnostics.MarkVisibleActivation(DateTimeOffset.UtcNow);
                 Toggle("Dry run (local chat preview)", config.DryRun, value => config.DryRun = value);
                 if (config.Diagnostics && announcement != null)
                 {
@@ -1160,7 +1217,8 @@ public sealed class Plugin : IDalamudPlugin
 
         private void DrawForecastPopup(ForecastPreview preview, List<Destination> selected)
         {
-            var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var utcNow = DateTimeOffset.UtcNow;
+            var now = utcNow.ToUnixTimeSeconds();
             var progress = ReadValidationProgress();
             var isFresh = preview.IsFresh(now);
             var canShare = isFresh && plugin.CanDispatchForecast(preview, progress);
@@ -1223,7 +1281,10 @@ public sealed class Plugin : IDalamudPlugin
             if (forecastConfirmationError != null)
                 ImGui.TextWrapped(forecastConfirmationError);
 
-            ImGui.BeginDisabled(!canShare || approved.Count == 0 || plugin.batch != null);
+            var sendDisabled = !canShare || approved.Count == 0 || plugin.batch != null;
+            plugin.timingDiagnostics?.ObservePreview(utcNow, new(preview.Mode, preview.Slots[0].StartsAt,
+                isFresh, canShare, !sendDisabled, approved.Count));
+            ImGui.BeginDisabled(sendDisabled);
             if (ImGui.Button(plugin.config.DryRun ? "Preview in local chat" : $"Send forecast to {approved.Count} channel(s)"))
             {
                 if (plugin.StartForecast(preview, approved))
@@ -1254,14 +1315,17 @@ public sealed class Plugin : IDalamudPlugin
             }
         }
 
-        private void DrawSchedule(DateTimeOffset now)
+        private void DrawSchedule(DateTimeOffset now, Announcement? announcement, bool singleEnabled, int eligibleDestinations)
         {
             var progress = ReadValidationProgress();
             var rows = ScheduleDisplay.Upcoming(now.ToUnixTimeSeconds(), plugin.config.ScheduleFilter, displayZone).ToArray();
+            long? visibleNext = null;
             if (rows.Length == 0)
                 ImGui.TextDisabled("No matching predicted GATEs in the next 24 hours.");
             else if (ImGui.BeginTable("PredictedSchedule", 3, ImGuiTableFlags.SizingStretchProp))
             {
+                if (plugin.timingDiagnostics != null)
+                    visibleNext = rows[0].LocalStart.ToUnixTimeSeconds();
                 ImGui.TableSetupColumn("Local start", ImGuiTableColumnFlags.WidthFixed, ImGui.CalcTextSize("Local start").X);
                 ImGui.TableSetupColumn("GATE", ImGuiTableColumnFlags.WidthStretch);
                 var countdownWidth = 6 * Digits.Max(digit => ImGui.CalcTextSize(digit).X) + ImGui.CalcTextSize("::").X;
@@ -1293,6 +1357,8 @@ public sealed class Plugin : IDalamudPlugin
                 }
                 ImGui.EndTable();
             }
+            plugin.timingDiagnostics?.ObserveDisplay(now, new(announcement?.StartsAt.ToUnixTimeSeconds(),
+                announcement != null && announcement.StartsAt <= now, visibleNext, singleEnabled, eligibleDestinations));
 
             ImGui.TextWrapped($"{progress.Matched} matched · {progress.Mismatched} differed · {progress.Covered}/9 combinations");
             var build = plugin.predictionGameBuild.Value;
